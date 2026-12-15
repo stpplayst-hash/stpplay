@@ -22,6 +22,7 @@ import coil.imageLoader
 import coil.annotation.ExperimentalCoilApi
 import kotlin.OptIn
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.paging.PagingData
@@ -92,12 +93,16 @@ class PlayerViewModel @Inject constructor(
     fun getEpgProgramsInRange(startTime: Long, endTime: Long): Flow<List<EpgProgramEntity>> =
         repository.getEpgProgramsInRange(startTime, endTime)
 
+    // Cada busca substitui a anterior: sem isso, cada letra digitada deixava um Flow do Room ativo.
+    private var searchJob: Job? = null
+
     fun search(query: String) {
+        searchJob?.cancel()
         if (query.length < 2) {
             _searchResults.value = emptyList()
             return
         }
-        viewModelScope.launch {
+        searchJob = viewModelScope.launch {
             repository.searchChannels(query).collect { _searchResults.value = it }
         }
     }
@@ -361,11 +366,15 @@ class PlayerViewModel @Inject constructor(
     private val _quickList = MutableStateFlow<List<Channel>>(emptyList())
     val quickList: StateFlow<List<Channel>> = _quickList.asStateFlow()
 
+    // Cada canal aberto substitui a coleta anterior em vez de acumular Flows ativos.
+    private var quickListJob: Job? = null
+
     fun loadQuickList(channel: Channel) {
+        quickListJob?.cancel()
         if (channel.type == com.stpplay.android.data.ContentType.SERIES) {
             _quickList.value = _episodes.value
         } else {
-            viewModelScope.launch {
+            quickListJob = viewModelScope.launch {
                 repository.getChannelsByCategory(channel.categoryId, channel.group)
                     .collect { _quickList.value = it }
             }

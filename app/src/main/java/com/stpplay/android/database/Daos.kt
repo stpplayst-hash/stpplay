@@ -125,18 +125,49 @@ interface ChannelDao {
 }
 
 @Dao
-interface ProfileDao {
+abstract class ProfileDao {
     @Query("SELECT * FROM profiles")
-    fun getAllProfiles(): Flow<List<ProfileEntity>>
+    abstract fun getAllProfiles(): Flow<List<ProfileEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertProfile(profile: ProfileEntity)
+    abstract suspend fun insertProfile(profile: ProfileEntity)
 
     @Delete
-    suspend fun deleteProfile(profile: ProfileEntity)
+    abstract suspend fun deleteProfile(profile: ProfileEntity)
 
     @Query("SELECT * FROM profiles WHERE id = :id")
-    suspend fun getProfileById(id: String): ProfileEntity?
+    abstract suspend fun getProfileById(id: String): ProfileEntity?
+
+    // Dados que pertencem a um perfil
+    @Query("SELECT * FROM reminders WHERE profileId = :profileId")
+    abstract suspend fun getRemindersForProfile(profileId: String): List<ReminderEntity>
+
+    @Query("DELETE FROM favorites WHERE profileId = :profileId")
+    protected abstract suspend fun deleteFavoritesOf(profileId: String)
+
+    @Query("DELETE FROM playback_positions WHERE profileId = :profileId")
+    protected abstract suspend fun deletePositionsOf(profileId: String)
+
+    @Query("DELETE FROM reminders WHERE profileId = :profileId")
+    protected abstract suspend fun deleteRemindersOf(profileId: String)
+
+    @Query("DELETE FROM search_history WHERE profileId = :profileId")
+    protected abstract suspend fun deleteSearchHistoryOf(profileId: String)
+
+    /**
+     * Apaga o perfil e tudo dele (favoritos, posições/"continuar assistindo", lembretes e buscas)
+     * numa só transação. Devolve os lembretes apagados, para cancelar os alarmes.
+     */
+    @Transaction
+    open suspend fun deleteProfileWithData(profile: ProfileEntity): List<ReminderEntity> {
+        val reminders = getRemindersForProfile(profile.id)
+        deleteFavoritesOf(profile.id)
+        deletePositionsOf(profile.id)
+        deleteRemindersOf(profile.id)
+        deleteSearchHistoryOf(profile.id)
+        deleteProfile(profile)
+        return reminders
+    }
 }
 
 @Dao

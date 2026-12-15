@@ -42,12 +42,19 @@ class ProfileManager @Inject constructor(
         }
     }
 
-    suspend fun deleteProfile(profile: ProfileEntity) {
+    /** Grava nome, cor e modo Kids. Sem chaves estrangeiras, o REPLACE não apaga favoritos. */
+    suspend fun updateProfile(profile: ProfileEntity) {
+        profileDao.insertProfile(profile)
+        if (_currentProfile.value?.id == profile.id) _currentProfile.value = profile
+    }
+
+    /** Apaga o perfil com os dados dele. Devolve os lembretes apagados (para cancelar alarmes). */
+    suspend fun deleteProfile(profile: ProfileEntity): List<com.stpplay.android.database.ReminderEntity> {
         if (_currentProfile.value?.id == profile.id) {
             _currentProfile.value = null
             prefs.edit { remove("current_profile_id") }
         }
-        profileDao.deleteProfile(profile)
+        return profileDao.deleteProfileWithData(profile)
     }
 
     suspend fun loadSavedProfile(): Boolean {

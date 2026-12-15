@@ -279,7 +279,8 @@ class PlaylistRepository @Inject constructor(
                 val progress = if (durationSecs > 0) {
                     (entry.position / 1000f) / durationSecs
                 } else 0f
-                com.stpplay.android.data.ChannelWithProgress(channel, progress.coerceIn(0f, 1f))
+                val remaining = if (durationSecs > 0) (durationSecs - entry.position / 1000).coerceAtLeast(0) else null
+                com.stpplay.android.data.ChannelWithProgress(channel, progress.coerceIn(0f, 1f), remaining)
             }
         }
 

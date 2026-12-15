@@ -69,7 +69,7 @@ fun CategorizedFlowScreen(
     onShowDetail: (Channel) -> Unit
 ) {
     val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val isLandscape = adaptiveLayout().isLandscape
     
     val lockedCategories by viewModel.lockedCategories.collectAsState()
     val shouldHideLocked by viewModel.shouldHideLockedCategories.collectAsState()
@@ -593,9 +593,7 @@ fun SectionHeader(
         Text(
             text = title, 
             color = Color.White, 
-            style = MaterialTheme.typography.titleMedium, 
-            fontWeight = FontWeight.Black, 
-            letterSpacing = 0.5.sp
+            style = MaterialTheme.typography.titleMedium
         )
     }
 }
@@ -929,102 +927,147 @@ fun formatDuration(duration: String?): String? {
 
 @Composable
 fun FeaturedInfo(
-    item: Channel, 
-    isExpanded: Boolean, 
-    isSmallHeight: Boolean, 
-    onShowDetail: (Channel) -> Unit, 
+    item: Channel,
+    isExpanded: Boolean,
+    isSmallHeight: Boolean,
+    onShowDetail: (Channel) -> Unit,
     focusRequester: FocusRequester
 ) {
     val viewModel: PlayerViewModel = hiltViewModel()
     val fetchedDuration by viewModel.currentDuration.collectAsState()
     val isLargeText by viewModel.largeTextMode.collectAsState()
+    val favorites by viewModel.favorites.collectAsState()
+    val isInList = item.streamId != null && favorites.contains(item.streamId)
+    val isTv = adaptiveLayout().isTv
+
+    // Metadados numa linha discreta: "2026 · 1h 34min · Ação · IMDb 7,8". Só mostra o que o servidor mandou.
+    val meta = listOfNotNull(
+        item.year?.takeIf { it.isNotBlank() },
+        formatDuration(item.duration ?: fetchedDuration),
+        item.genre?.split(',', '/')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+        item.rating?.takeIf { it.isNotBlank() && it != "0" }?.let { "IMDb ${it.replace('.', ',')}" }
+    ).joinToString("  ·  ")
+
+    val kicker = when (item.type) {
+        ContentType.SERIES -> stringResource(R.string.series_title)
+        ContentType.LIVE -> stringResource(R.string.live_tv_title)
+        else -> stringResource(R.string.movies_title)
+    }
 
     Column(
-        modifier = Modifier.fillMaxWidth(if (isExpanded) 0.9f else 1f)
+        modifier = Modifier.fillMaxWidth(if (isExpanded) 0.9f else 1f),
+        verticalArrangement = Arrangement.spacedBy(if (isSmallHeight) 8.dp else 12.dp)
     ) {
         Text(
-            text = item.name.uppercase(), 
-            style = if (isSmallHeight) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium, 
-            fontSize = if (!isExpanded) 28.sp else (if (isSmallHeight) 22.sp else (if(isLargeText) 42.sp else 35.sp)),
-            fontWeight = FontWeight.Black, 
+            text = kicker.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.78f)
+        )
+        Text(
+            text = item.name,
+            style = when {
+                !isExpanded -> MaterialTheme.typography.headlineMedium
+                isSmallHeight -> MaterialTheme.typography.headlineSmall
+                isLargeText -> MaterialTheme.typography.displayMedium
+                else -> MaterialTheme.typography.displaySmall
+            },
             color = Color.White,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            lineHeight = if (!isExpanded) 32.sp else (if (isSmallHeight) 26.sp else (if(isLargeText) 48.sp else 40.sp))
+            overflow = TextOverflow.Ellipsis
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically, 
-            horizontalArrangement = Arrangement.spacedBy(12.dp), 
-            modifier = Modifier.padding(vertical = 12.dp)
-        ) {
-            if (!item.rating.isNullOrEmpty() && item.rating != "0") QualityBadge("IMDb ${item.rating}")
+        if (meta.isNotEmpty()) {
             Text(
-                text = item.year ?: "2024", 
-                color = Color.White.copy(0.7f), 
-                fontSize = if(isLargeText) 18.sp else 16.sp,
-                fontWeight = FontWeight.Medium
-            )
-            
-            val durationToShow = item.duration ?: fetchedDuration
-            formatDuration(durationToShow)?.let {
-                Text(
-                    text = it,
-                    color = Color.White.copy(0.7f),
-                    fontSize = if(isLargeText) 16.sp else 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Text(
-                text = item.genre ?: "Ação", 
-                color = Color(0xFF4CAF50),
-                fontSize = if(isLargeText) 16.sp else 14.sp,
-                fontWeight = FontWeight.Bold
+                text = meta,
+                style = if (isLargeText) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Text(
-            text = item.description ?: "", 
-            color = Color.White.copy(0.85f), 
-            style = MaterialTheme.typography.bodyMedium, 
-            fontSize = if(isLargeText) 18.sp else 14.sp,
-            maxLines = if(isLargeText) 2 else 3, 
-            lineHeight = if(isLargeText) 28.sp else 24.sp,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(bottom = if (isExpanded) 16.dp else 8.dp)
-        )
+        if (!item.description.isNullOrBlank()) {
+            Text(
+                text = item.description,
+                style = if (isLargeText) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.84f),
+                maxLines = if (isLargeText || isSmallHeight) 2 else 3,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
-        var isFocused by remember { mutableStateOf(false) }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(top = 4.dp)
+        ) {
+            HeroButton(
+                text = stringResource(R.string.watch),
+                icon = Icons.Default.PlayArrow,
+                primary = true,
+                isTv = isTv,
+                modifier = Modifier.focusRequester(focusRequester),
+                onClick = { onShowDetail(item) }
+            )
+            if (item.type != ContentType.LIVE && item.streamId != null) {
+                HeroButton(
+                    text = stringResource(R.string.my_list),
+                    icon = if (isInList) Icons.Default.Check else Icons.Default.Add,
+                    primary = false,
+                    isTv = isTv,
+                    onClick = { viewModel.toggleFavorite(item.streamId) }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Botões do destaque. Principal: fundo branco, texto escuro. Secundário: vidro translúcido.
+ * Na TV, o foco aparece como contorno branco afastado + leve ampliação (padrão Google TV).
+ */
+@Composable
+fun HeroButton(
+    text: String,
+    icon: ImageVector,
+    primary: Boolean,
+    isTv: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (isFocused && isTv) 1.06f else 1f, label = "heroButtonScale")
+    val shape = RoundedCornerShape(12.dp)
+    val focusedGlass = isFocused && !primary
+    val container = when {
+        primary -> Color.White
+        focusedGlass -> Color.White
+        else -> Color.White.copy(alpha = 0.14f)
+    }
+    val content = if (primary || focusedGlass) Color(0xFF0B0B0C) else Color.White
+
+    Box(
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(
+                if (isFocused && primary) Modifier.border(3.dp, Color.White, RoundedCornerShape(16.dp)).padding(5.dp)
+                else Modifier.padding(if (isTv) 5.dp else 0.dp)
+            )
+    ) {
         Surface(
-            onClick = { onShowDetail(item) },
+            onClick = onClick,
+            shape = shape,
+            color = container,
+            border = if (!primary && !focusedGlass) BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)) else null,
             modifier = Modifier
-                .focusRequester(focusRequester)
-                .width(if (isExpanded) 180.dp else 150.dp)
-                .height(if (isExpanded) 48.dp else 42.dp)
-                .onFocusChanged { isFocused = it.isFocused },
-            shape = RoundedCornerShape(24.dp),
-            color = if (isFocused) Color.White else MaterialTheme.colorScheme.primary,
-            border = if (isFocused) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+                .height(if (isTv) 52.dp else 48.dp)
+                .onFocusChanged { isFocused = it.isFocused }
         ) {
             Row(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.padding(horizontal = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow, 
-                    contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(if (isExpanded) 24.dp else 20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.watch), 
-                    color = Color.Black, 
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Black,
-                    fontSize = if (isExpanded) 14.sp else 12.sp,
-                    letterSpacing = 1.sp
-                )
+                Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(22.dp))
+                Text(text = text, color = content, style = MaterialTheme.typography.labelLarge, fontSize = 16.sp)
             }
         }
     }
@@ -1079,34 +1122,37 @@ fun NetflixCategoryRowWithProgress(
 
 @Composable
 fun Top10CategoryRow(
-    title: String, 
-    items: List<Channel>, 
+    title: String,
+    items: List<Channel>,
     posterSizeMultiplier: Float = 1.0f,
-    onShowDetail: (Channel) -> Unit, 
+    onShowDetail: (Channel) -> Unit,
     onFocus: (Channel) -> Unit
 ) {
+    val isTv = adaptiveLayout().isTv
     Column(modifier = Modifier.padding(vertical = 12.dp)) {
         SectionHeader(title = title)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = getGutter()), 
-            horizontalArrangement = Arrangement.spacedBy(32.dp), 
-            verticalAlignment = Alignment.CenterVertically
+            contentPadding = PaddingValues(horizontal = getGutter()),
+            horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 4.dp),
+            verticalAlignment = Alignment.Bottom
         ) {
             itemsIndexed(items.take(10), key = { _, item -> item.streamId ?: item.url }) { index, channel ->
-                Box(contentAlignment = Alignment.BottomStart) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    // Número vazado (só contorno), atrás do pôster
                     Text(
-                        text = "${index + 1}", 
+                        text = "${index + 1}",
                         style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 100.sp, 
-                            fontWeight = FontWeight.Black, 
-                            color = Color.DarkGray.copy(0.5f)
-                        ), 
-                        modifier = Modifier.offset(x = (-16).dp, y = 20.dp)
+                            fontSize = (if (isTv) 120 else 104).sp,
+                            lineHeight = (if (isTv) 96 else 84).sp,
+                            letterSpacing = (-6).sp,
+                            color = Color.White.copy(alpha = 0.6f),
+                            drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(width = 5f)
+                        ),
+                        modifier = Modifier.offset(x = 14.dp).padding(bottom = if (isTv) 5.dp else 0.dp)
                     )
                     NetflixPosterItem(
-                        channel = channel, 
-                        posterSizeMultiplier = posterSizeMultiplier,
-                        modifier = Modifier.padding(start = 24.dp), 
+                        channel = channel,
+                        posterSizeMultiplier = posterSizeMultiplier * 0.95f,
                         onFocus = { onFocus(channel) },
                         onClick = { onShowDetail(channel) }
                     )
@@ -1116,107 +1162,75 @@ fun Top10CategoryRow(
     }
 }
 
+/**
+ * Pôster 2:3 sem borda. Na TV, o foco é o contorno branco afastado + leve ampliação (padrão Google TV).
+ */
 @Composable
 fun NetflixPosterItem(
-    channel: Channel, 
+    channel: Channel,
     modifier: Modifier = Modifier,
     posterSizeMultiplier: Float = 1.0f,
     progress: Float? = null,
-    onFocus: () -> Unit = {}, 
+    onFocus: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val viewModel: PlayerViewModel = hiltViewModel()
     val lastFocusedId by viewModel.lastFocusedStreamId.collectAsState()
     val focusRequester = remember { FocusRequester() }
-    
+    val isTv = adaptiveLayout().isTv
     var isFocused by remember { mutableStateOf(false) }
-    
+
     LaunchedEffect(lastFocusedId) {
         if (lastFocusedId == channel.streamId) {
             try { focusRequester.requestFocus() } catch (_: Exception) {}
         }
     }
 
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.12f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioLowBouncy, 
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "scale"
-    )
-
-    Card(
+    val shape = RoundedCornerShape(10.dp)
+    Box(
         modifier = modifier
-            .width((110 * posterSizeMultiplier).dp)
+            .tvFocusRing(isFocused, isTv, 10.dp)
+            .width((if (isTv) 130 else 112).dp * posterSizeMultiplier)
+            .aspectRatio(2 / 3f)
+            .clip(shape)
+            .background(Color(0xFF1A1A1D))
             .focusRequester(focusRequester)
-            .onFocusChanged { 
+            .onFocusChanged {
                 isFocused = it.isFocused
-                if (it.isFocused) onFocus() 
-            }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                if (isFocused) {
-                    shadowElevation = 30.dp.toPx()
-                }
+                if (it.isFocused) onFocus()
             }
             .clickable { onClick() }
-            .aspectRatio(2/3f),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(
-            width = if (isFocused) 3.dp else 1.dp, 
-            color = if (isFocused) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.15f)
-        ),
-        elevation = CardDefaults.cardElevation(if (isFocused) 25.dp else 2.dp)
     ) {
-        Box {
-            if (channel.logo.isNullOrBlank()) {
-                DynamicLogoPlaceholder(channel.name, Modifier.fillMaxSize())
-            } else {
-                AsyncImage(
-                    model = coil.request.ImageRequest.Builder(LocalContext.current)
-                        .data(channel.logo)
-                        .crossfade(true)
-                        .diskCachePolicy(coil.request.CachePolicy.ENABLED)
-                        .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
-                        .size(coil.size.Size.ORIGINAL)
-                        .build(),
-                    contentDescription = null, 
-                    modifier = Modifier.fillMaxSize(), 
-                    contentScale = ContentScale.FillBounds,
-                    placeholder = painterResource(id = R.drawable.logo),
-                    error = painterResource(id = R.drawable.logo)
-                )
-            }
-            
-            if (isFocused) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.5f))
-                            )
-                        )
-                )
-            }
+        if (channel.logo.isNullOrBlank()) {
+            DynamicLogoPlaceholder(channel.name, Modifier.fillMaxSize())
+        } else {
+            AsyncImage(
+                model = coil.request.ImageRequest.Builder(LocalContext.current)
+                    .data(channel.logo)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = channel.name,
+                modifier = Modifier.fillMaxSize(),
+                // Crop em vez de FillBounds: não deforma capas com proporção diferente
+                contentScale = ContentScale.Crop,
+                error = painterResource(id = R.drawable.logo)
+            )
+        }
 
-            if (progress != null && progress > 0.01f) {
+        if (progress != null && progress > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .align(Alignment.BottomStart)
+                    .background(Color.White.copy(alpha = 0.25f))
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .align(Alignment.BottomStart)
-                        .background(Color.Black.copy(alpha = 0.5f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                }
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.primary)
+                )
             }
         }
     }

@@ -1,20 +1,23 @@
 package com.stpplay.android.ui
 
-import android.widget.Toast
-import android.provider.Settings
 import android.os.Build
-import java.net.NetworkInterface
-import androidx.annotation.OptIn
-import androidx.compose.foundation.BorderStroke
+import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,200 +30,329 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.stpplay.android.R
+import com.stpplay.android.data.UserInfo
 import com.stpplay.android.ui.theme.*
 
 enum class SettingsCategory(val titleRes: Int, val icon: ImageVector) {
-    ACCOUNT(R.string.group_account_content, Icons.Default.Refresh),
-    PARENTAL(R.string.parental_control, Icons.Default.Lock),
+    ACCOUNT(R.string.group_account_content, Icons.Default.AccountCircle),
     PLAYBACK(R.string.playback_settings_title, Icons.AutoMirrored.Filled.PlaylistPlay),
     APPEARANCE(R.string.appearance_settings_title, Icons.Default.Palette),
-    BEHAVIOR(R.string.behavior_settings_title, Icons.Default.History),
-    MAINTENANCE(R.string.maintenance_settings_title, Icons.Default.Speed),
     LANGUAGE(R.string.language_label, Icons.Default.Language),
+    PARENTAL(R.string.parental_control, Icons.Default.Lock),
+    BEHAVIOR(R.string.behavior_settings_title, Icons.Default.Tune),
+    MAINTENANCE(R.string.maintenance_settings_title, Icons.Default.Speed),
     SUPPORT(R.string.support_label, Icons.Default.SupportAgent)
 }
+
+private val DestructiveRed = Color(0xFFFF453A)
 
 @Composable
 fun SettingsScreen(viewModel: PlayerViewModel, onNavigate: (Screen) -> Unit) {
     val context = LocalContext.current
+    val layout = adaptiveLayout()
     val channels by viewModel.channels.collectAsState()
     val lockedCategories by viewModel.lockedCategories.collectAsState()
     val updateInterval by viewModel.updateInterval.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val keywordFilters by viewModel.keywordFilters.collectAsState()
     val currentLanguage by viewModel.language.collectAsState()
-    val isLargeText by viewModel.largeTextMode.collectAsState()
-    
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val isWideScreen = configuration.screenWidthDp > 720
-    val isTVLayout = isLandscape || isWideScreen
-    val isCompactHeight = configuration.screenHeightDp < 500
-    
+    val userInfo by viewModel.userInfo.collectAsState()
+
     var selectedCategory by remember { mutableStateOf(SettingsCategory.ACCOUNT) }
-    
+
     var showPinDialog by remember { mutableStateOf(false) }
-    var pinAction by remember { mutableStateOf("VERIFY") } 
+    var pinAction by remember { mutableStateOf("VERIFY") }
     var pinValue by remember { mutableStateOf("") }
     var newPinValue by remember { mutableStateOf("") }
     var pinStep by remember { mutableIntStateOf(1) }
     var pinError by remember { mutableStateOf(false) }
-    
+
     var showCategoryLockDialog by remember { mutableStateOf(false) }
     var showKeywordsDialog by remember { mutableStateOf(false) }
     var showUpdateIntervalDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
 
     val appVersion = remember {
         try {
-            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pInfo.versionName ?: "1.2"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.2"
         } catch (e: Exception) { "1.2" }
     }
+    val openPin: (String) -> Unit = { action -> pinAction = action; pinValue = ""; newPinValue = ""; pinStep = 1; pinError = false; showPinDialog = true }
 
-    Row(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(StpBackground, Color.Black)))) {
-        if (isTVLayout) {
-            PremiumNavigationRail(currentScreen = Screen.Settings, onNavigate = onNavigate)
-        }
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (isTVLayout) {
-                Row(modifier = Modifier.fillMaxSize().padding(top = 24.dp)) {
-                    Column(modifier = Modifier.weight(0.3f).fillMaxHeight().background(Color.Black.copy(alpha = 0.3f)).padding(24.dp)) {
-                        Text(text = stringResource(R.string.settings_title), color = StpOnSurface, fontWeight = FontWeight.Black, fontSize = if (isCompactHeight) 20.sp else 24.sp, letterSpacing = 1.sp)
-                        Text(text = stringResource(R.string.settings_subtitle), color = StpOnSurfaceVariant, fontSize = if (isCompactHeight) 10.sp else 11.sp, modifier = Modifier.padding(bottom = if (isCompactHeight) 16.dp else 32.dp))
-                        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 8.dp)) {
-                            SettingsCategory.entries.forEach { category ->
-                                SettingsCategoryItem(category = category, isSelected = selectedCategory == category, isCompact = isCompactHeight, onSelect = { selectedCategory = category })
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        SettingsCategoryItem(title = stringResource(R.string.logout), icon = Icons.AutoMirrored.Filled.Logout, isSelected = false, isCompact = isCompactHeight, color = StpRed, onSelect = { viewModel.logout() })
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(text = "Versão $appVersion", color = StpOnSurfaceVariant.copy(alpha = 0.5f), fontSize = if (isCompactHeight) 9.sp else 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterHorizontally))
-                    }
-                    Box(modifier = Modifier.weight(0.7f).fillMaxHeight().padding(48.dp)) {
-                        AnimatedContent(targetState = selectedCategory, transitionSpec = { (fadeIn(tween(400)) + slideInHorizontally(tween(400)) { it / 2 }) togetherWith fadeOut(tween(400)) }, label = "content") { category ->
-                            Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                when (category) {
-                                    SettingsCategory.ACCOUNT -> AccountSettingsGroup(viewModel, isLoading, updateInterval) { showUpdateIntervalDialog = true }
-                                    SettingsCategory.PARENTAL -> ParentalSettingsGroup(viewModel) { action -> pinAction = action; pinValue = ""; newPinValue = ""; pinStep = 1; showPinDialog = true }
-                                    SettingsCategory.PLAYBACK -> PlaybackSettingsGroup(viewModel)
-                                    SettingsCategory.APPEARANCE -> AppearanceSettingsGroup(viewModel)
-                                    SettingsCategory.BEHAVIOR -> BehaviorSettingsGroup(viewModel)
-                                    SettingsCategory.MAINTENANCE -> MaintenanceSettingsGroup(viewModel)
-                                    SettingsCategory.LANGUAGE -> LanguageSettingsGroup(viewModel, currentLanguage) { showLanguageDialog = true }
-                                    SettingsCategory.SUPPORT -> SupportSettingsGroup(appVersion)
-                                }
-                            }
-                        }
+    if (layout.isWideLayout) {
+        Row(modifier = Modifier.fillMaxSize().background(LiveInk)) {
+            Spacer(Modifier.width(layout.railReplacementWidth))
+            // Coluna das categorias
+            Column(
+                modifier = Modifier
+                    .width(if (layout.isCompactHeight) 250.dp else 300.dp)
+                    .fillMaxHeight()
+                    .padding(top = layout.contentTop, bottom = layout.edgeVertical(16.dp))
+            ) {
+                Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineSmall, color = Color.White, modifier = Modifier.padding(start = 14.dp))
+                Text(stringResource(R.string.settings_subtitle), style = MaterialTheme.typography.bodySmall, color = LiveMuted, modifier = Modifier.padding(start = 14.dp, top = 2.dp, bottom = 16.dp))
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SettingsCategory.entries.forEach { category ->
+                        TvCategoryItem(
+                            label = stringResource(category.titleRes),
+                            icon = category.icon,
+                            count = null,
+                            selected = selectedCategory == category,
+                            onFocus = { selectedCategory = category },
+                            onClick = { selectedCategory = category }
+                        )
                     }
                 }
-            } else {
-                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Text(text = stringResource(R.string.settings_title), color = StpOnSurface, fontWeight = FontWeight.Black, fontSize = 32.sp, letterSpacing = 1.sp)
-                    Text(text = stringResource(R.string.settings_subtitle), color = StpOnSurfaceVariant, fontSize = 12.sp)
-                    Spacer(modifier = Modifier.height(32.dp))
-                    AccountSettingsGroup(viewModel, isLoading, updateInterval) { showUpdateIntervalDialog = true }
-                    Spacer(modifier = Modifier.height(24.dp))
-                    LanguageSettingsGroup(viewModel, currentLanguage) { showLanguageDialog = true }
-                    Spacer(modifier = Modifier.height(24.dp))
-                    SupportSettingsGroup(appVersion)
-                    Spacer(modifier = Modifier.height(24.dp))
-                    ParentalSettingsGroup(viewModel) { action -> pinAction = action; pinValue = ""; newPinValue = ""; pinStep = 1; showPinDialog = true }
-                    Spacer(modifier = Modifier.height(24.dp))
-                    PlaybackSettingsGroup(viewModel)
-                    Spacer(modifier = Modifier.height(24.dp))
-                    AppearanceSettingsGroup(viewModel)
-                    Spacer(modifier = Modifier.height(24.dp))
-                    BehaviorSettingsGroup(viewModel)
-                    Spacer(modifier = Modifier.height(24.dp))
-                    MaintenanceSettingsGroup(viewModel)
-                    Spacer(modifier = Modifier.height(48.dp))
-                    Surface(onClick = { viewModel.logout() }, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp), color = StpRed.copy(alpha = 0.1f), border = BorderStroke(1.dp, StpRed.copy(alpha = 0.5f))) {
-                        Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, null, tint = StpRed, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(12.dp)); Text(stringResource(R.string.logout), color = StpRed, fontWeight = FontWeight.Black, fontSize = 14.sp, letterSpacing = 1.sp)
+                Spacer(Modifier.height(8.dp))
+                TvCategoryItem(label = stringResource(R.string.logout), icon = Icons.AutoMirrored.Filled.Logout, count = null, selected = false, onFocus = {}, onClick = { showLogoutDialog = true })
+                Text(stringResource(R.string.set_version, appVersion), style = MaterialTheme.typography.labelMedium, color = LiveMuted.copy(alpha = 0.6f), modifier = Modifier.padding(start = 14.dp, top = 10.dp))
+            }
+            // Conteúdo da categoria
+            AnimatedContent(
+                targetState = selectedCategory,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
+                label = "settingsContent",
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            ) { category ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 32.dp, end = layout.edgeEnd(24.dp), top = layout.contentTop, bottom = layout.edgeVertical(24.dp))
+                        .widthIn(max = 760.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp)
+                ) {
+                    when (category) {
+                        SettingsCategory.ACCOUNT -> {
+                            AccountHeaderCard(userInfo) { onNavigate(Screen.Profile) }
+                            AccountSettingsGroup(viewModel, isLoading, updateInterval) { showUpdateIntervalDialog = true }
+                            DeviceSettingsGroup()
                         }
+                        SettingsCategory.PLAYBACK -> PlaybackSettingsGroup(viewModel)
+                        SettingsCategory.APPEARANCE -> AppearanceSettingsGroup(viewModel)
+                        SettingsCategory.LANGUAGE -> LanguageSettingsGroup(viewModel, currentLanguage) { showLanguageDialog = true }
+                        SettingsCategory.PARENTAL -> ParentalSettingsGroup(viewModel, openPin)
+                        SettingsCategory.BEHAVIOR -> BehaviorSettingsGroup(viewModel)
+                        SettingsCategory.MAINTENANCE -> MaintenanceSettingsGroup(viewModel)
+                        SettingsCategory.SUPPORT -> SupportSettingsGroup(viewModel, appVersion)
                     }
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Text(text = "Versão $appVersion", color = StpOnSurfaceVariant.copy(alpha = 0.5f), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                    Spacer(modifier = Modifier.height(120.dp))
                 }
             }
         }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(LiveInk)
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            Column(Modifier.padding(top = 16.dp, start = 4.dp)) {
+                Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                Text(stringResource(R.string.settings_subtitle), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+            }
+            AccountHeaderCard(userInfo) { onNavigate(Screen.Profile) }
+            AccountSettingsGroup(viewModel, isLoading, updateInterval) { showUpdateIntervalDialog = true }
+            PlaybackSettingsGroup(viewModel)
+            AppearanceSettingsGroup(viewModel)
+            LanguageSettingsGroup(viewModel, currentLanguage) { showLanguageDialog = true }
+            ParentalSettingsGroup(viewModel, openPin)
+            BehaviorSettingsGroup(viewModel)
+            MaintenanceSettingsGroup(viewModel)
+            DeviceSettingsGroup()
+            SupportSettingsGroup(viewModel, appVersion)
+            SettingsCard {
+                SettingsItem(title = stringResource(R.string.logout), icon = Icons.AutoMirrored.Filled.Logout, destructive = true, showChevron = false) { showLogoutDialog = true }
+            }
+            Text(
+                stringResource(R.string.set_version, appVersion),
+                style = MaterialTheme.typography.labelMedium,
+                color = LiveMuted.copy(alpha = 0.6f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(120.dp)) // espaço da barra flutuante
+        }
     }
+
+    if (showLogoutDialog) LogoutConfirmDialog(onConfirm = { showLogoutDialog = false; viewModel.logout() }, onDismiss = { showLogoutDialog = false })
 
     if (showKeywordsDialog) KeywordManagerDialog(keywords = keywordFilters, onAdd = { viewModel.addKeywordFilter(it) }, onRemove = { viewModel.removeKeywordFilter(it) }, onDismiss = { showKeywordsDialog = false })
-    if (showPinDialog) AlertDialog(onDismissRequest = { showPinDialog = false; pinError = false }, title = { Text(if (pinAction == "CREATE") stringResource(R.string.create_pin) else if (pinAction == "CHANGE") stringResource(R.string.change_pin) else stringResource(R.string.confirm_pin), color = Color.White) }, text = { Column { val label = if (pinAction == "CHANGE" && pinStep == 2) stringResource(R.string.new_pin) else stringResource(R.string.pin_4_digits); val currentVal = if (pinAction == "CHANGE" && pinStep == 2) newPinValue else pinValue; OutlinedTextField(value = currentVal, onValueChange = { if (it.length <= 4 && it.all { c -> c.isDigit() }) { if (pinAction == "CHANGE" && pinStep == 2) newPinValue = it else pinValue = it; if (pinError) pinError = false } }, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, isError = pinError, visualTransformation = PasswordVisualTransformation(), keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)); if (pinError) Text(text = stringResource(R.string.pin_incorrect_error), color = StpRed, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) } }, confirmButton = { Button(onClick = { when(pinAction) { "CREATE" -> if (pinValue.length == 4) { viewModel.setParentalPin(pinValue); showPinDialog = false }; "VERIFY" -> if (viewModel.verifyParentalPin(pinValue)) { pinError = false; showPinDialog = false; showCategoryLockDialog = true } else { pinError = true; Toast.makeText(context, context.getString(R.string.pin_incorrect_toast), Toast.LENGTH_SHORT).show(); pinValue = "" }; "MANAGE_KEYWORDS" -> if (viewModel.verifyParentalPin(pinValue)) { pinError = false; showPinDialog = false; showKeywordsDialog = true } else { pinError = true; Toast.makeText(context, context.getString(R.string.pin_incorrect_toast), Toast.LENGTH_SHORT).show(); pinValue = "" }; "CHANGE" -> if (pinStep == 1) { if (viewModel.verifyParentalPin(pinValue)) { pinError = false; pinStep = 2 } else { pinError = true; Toast.makeText(context, context.getString(R.string.current_pin_incorrect), Toast.LENGTH_SHORT).show(); pinValue = "" } } else { if (newPinValue.length == 4) { viewModel.setParentalPin(newPinValue); Toast.makeText(context, context.getString(R.string.pin_changed_success), Toast.LENGTH_SHORT).show(); showPinDialog = false } else { Toast.makeText(context, context.getString(R.string.pin_must_be_4_digits), Toast.LENGTH_SHORT).show() } } } }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)) { Text(if (pinAction == "CHANGE" && pinStep == 1) stringResource(R.string.next) else stringResource(R.string.confirm), color = Color.Black) } }, containerColor = StpSurface)
-    if (showCategoryLockDialog) AlertDialog(onDismissRequest = { showCategoryLockDialog = false }, title = { Text(stringResource(R.string.lock_categories), color = Color.White) }, text = { val allCategories = remember(channels) { channels.mapNotNull { it.group }.distinct().sorted() }; LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) { items(allCategories) { category -> val isLocked = lockedCategories.contains(category.trim()); Row(modifier = Modifier.fillMaxWidth().clickable { viewModel.toggleCategoryLock(category.trim(), !isLocked) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) { Text(category, color = Color.White, modifier = Modifier.weight(1f)); Switch(checked = isLocked, onCheckedChange = { viewModel.toggleCategoryLock(category.trim(), it) }, colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary)) } } } }, confirmButton = { Button(onClick = { showCategoryLockDialog = false }) { Text(stringResource(R.string.ok)) } }, containerColor = StpSurface)
-    if (showUpdateIntervalDialog) AlertDialog(onDismissRequest = { showUpdateIntervalDialog = false }, title = { Text(stringResource(R.string.auto_update), color = Color.White) }, text = { val options = listOf(0 to stringResource(R.string.update_never), 6 to stringResource(R.string.update_6h), 12 to stringResource(R.string.update_12h), 24 to stringResource(R.string.update_24h), 48 to stringResource(R.string.update_48h)); Column { options.forEach { (hours, label) -> Row(modifier = Modifier.fillMaxWidth().clickable { viewModel.setUpdateInterval(hours); showUpdateIntervalDialog = false }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) { RadioButton(selected = updateInterval == hours, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary)); Spacer(modifier = Modifier.width(12.dp)); Text(label, color = Color.White) } } } }, confirmButton = { TextButton(onClick = { showUpdateIntervalDialog = false }) { Text(stringResource(R.string.cancel).uppercase(), color = MaterialTheme.colorScheme.primary) } }, containerColor = StpSurface)
-    if (showLanguageDialog) {
-        val options = listOf(
-            "pt" to stringResource(R.string.portuguese),
-            "en" to stringResource(R.string.english),
-            "es" to stringResource(R.string.spanish)
-        )
-        SingleChoiceDialog(
-            title = stringResource(R.string.select_language),
-            options = options,
-            currentSelected = currentLanguage,
-            onSelect = { 
-                viewModel.setLanguage(it)
-                showLanguageDialog = false
+
+    if (showPinDialog) {
+        val title = stringResource(
+            when (pinAction) {
+                "CREATE" -> R.string.create_pin
+                "CHANGE" -> R.string.change_pin
+                else -> R.string.confirm_pin
             }
         )
+        val isNewPinStep = pinAction == "CHANGE" && pinStep == 2
+        val currentVal = if (isNewPinStep) newPinValue else pinValue
+        val onConfirm: () -> Unit = {
+            fun wrong(msg: Int) {
+                pinError = true
+                Toast.makeText(context, context.getString(msg), Toast.LENGTH_SHORT).show()
+                pinValue = ""
+            }
+            when (pinAction) {
+                "CREATE" -> if (pinValue.length == 4) { viewModel.setParentalPin(pinValue); showPinDialog = false }
+                "VERIFY" -> if (viewModel.verifyParentalPin(pinValue)) { pinError = false; showPinDialog = false; showCategoryLockDialog = true } else wrong(R.string.pin_incorrect_toast)
+                "MANAGE_KEYWORDS" -> if (viewModel.verifyParentalPin(pinValue)) { pinError = false; showPinDialog = false; showKeywordsDialog = true } else wrong(R.string.pin_incorrect_toast)
+                "CHANGE" -> if (pinStep == 1) {
+                    if (viewModel.verifyParentalPin(pinValue)) { pinError = false; pinStep = 2 } else wrong(R.string.current_pin_incorrect)
+                } else {
+                    if (newPinValue.length == 4) {
+                        viewModel.setParentalPin(newPinValue)
+                        Toast.makeText(context, context.getString(R.string.pin_changed_success), Toast.LENGTH_SHORT).show()
+                        showPinDialog = false
+                    } else {
+                        Toast.makeText(context, context.getString(R.string.pin_must_be_4_digits), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        StpDialog(
+            title = title,
+            onDismiss = { showPinDialog = false; pinError = false },
+            confirm = stringResource(if (pinAction == "CHANGE" && pinStep == 1) R.string.next else R.string.confirm),
+            onConfirm = onConfirm
+        ) {
+            OutlinedTextField(
+                value = currentVal,
+                onValueChange = {
+                    if (it.length <= 4 && it.all { c -> c.isDigit() }) {
+                        if (isNewPinStep) newPinValue = it else pinValue = it
+                        if (pinError) pinError = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(if (isNewPinStep) R.string.new_pin else R.string.pin_4_digits)) },
+                isError = pinError,
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                shape = RoundedCornerShape(12.dp),
+                colors = stpFieldColors()
+            )
+            if (pinError) Text(stringResource(R.string.pin_incorrect_error), color = DestructiveRed, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+        }
     }
-}
 
-@Composable
-fun SettingsCategoryItem(category: SettingsCategory? = null, title: String? = null, icon: ImageVector? = null, isSelected: Boolean, isCompact: Boolean = false, color: Color = MaterialTheme.colorScheme.primary, onSelect: () -> Unit) {
-    var isFocused by remember { mutableStateOf(false) }
-    val displayTitle = if (category != null) stringResource(category.titleRes) else title ?: ""
-    val displayIcon = category?.icon ?: icon ?: Icons.Default.Info
-    Surface(onClick = onSelect, modifier = Modifier.fillMaxWidth().onFocusChanged { isFocused = it.isFocused }, shape = RoundedCornerShape(if (isCompact) 8.dp else 12.dp), color = if (isSelected || isFocused) color.copy(alpha = 0.15f) else Color.Transparent, border = if (isFocused) BorderStroke(2.dp, color) else null) {
-        Row(modifier = Modifier.padding(horizontal = if (isCompact) 12.dp else 16.dp, vertical = if (isCompact) 8.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(displayIcon, null, tint = if (isSelected || isFocused) color else StpOnSurfaceVariant, modifier = Modifier.size(if (isCompact) 18.dp else 20.dp))
-            Spacer(modifier = Modifier.width(if (isCompact) 12.dp else 16.dp))
-            Text(text = displayTitle, color = if (isSelected || isFocused) Color.White else StpOnSurfaceVariant, fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Medium, fontSize = if (isCompact) 13.sp else 14.sp)
+    if (showCategoryLockDialog) {
+        var query by remember { mutableStateOf("") }
+        val allCategories = remember(channels) { channels.mapNotNull { it.group?.trim() }.filter { it.isNotEmpty() }.distinct().sorted() }
+        val shown = remember(allCategories, query) { if (query.isBlank()) allCategories else allCategories.filter { it.contains(query.trim(), ignoreCase = true) } }
+        StpDialog(
+            title = stringResource(R.string.lock_categories),
+            onDismiss = { showCategoryLockDialog = false },
+            confirm = stringResource(R.string.ok),
+            onConfirm = { showCategoryLockDialog = false },
+            dismiss = null
+        ) {
+            LiveSearchField(value = query, onValueChange = { query = it }, placeholder = stringResource(R.string.set_search_categories), modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
+                items(shown, key = { it }) { category ->
+                    SettingsSwitchRow(
+                        title = category,
+                        icon = null,
+                        checked = lockedCategories.contains(category),
+                        compact = true
+                    ) { viewModel.toggleCategoryLock(category, it) }
+                }
+            }
+        }
+    }
+
+    if (showUpdateIntervalDialog) {
+        SingleChoiceDialog(
+            title = stringResource(R.string.auto_update),
+            options = listOf(
+                0 to stringResource(R.string.update_never),
+                6 to stringResource(R.string.update_6h),
+                12 to stringResource(R.string.update_12h),
+                24 to stringResource(R.string.update_24h),
+                48 to stringResource(R.string.update_48h)
+            ),
+            currentSelected = updateInterval,
+            onDismiss = { showUpdateIntervalDialog = false }
+        ) { viewModel.setUpdateInterval(it); showUpdateIntervalDialog = false }
+    }
+
+    if (showLanguageDialog) {
+        SingleChoiceDialog(
+            title = stringResource(R.string.select_language),
+            options = listOf(
+                "pt" to stringResource(R.string.portuguese),
+                "en" to stringResource(R.string.english),
+                "es" to stringResource(R.string.spanish)
+            ),
+            currentSelected = currentLanguage,
+            onDismiss = { showLanguageDialog = false }
+        ) {
+            viewModel.setLanguage(it)
+            showLanguageDialog = false
         }
     }
 }
+
+/* ---------------------------------------------------------------- Grupos */
 
 @Composable
 fun AccountSettingsGroup(viewModel: PlayerViewModel, isLoading: Boolean, updateInterval: Int, onIntervalClick: () -> Unit) {
     val context = LocalContext.current
-    val deviceModel = remember { "${Build.MANUFACTURER} ${Build.MODEL}".uppercase() }
-    val macAddress = remember { getMacAddress(context) }
-    
     SettingsGroup(stringResource(R.string.group_account_content)) {
-        SettingsItem(title = stringResource(R.string.update_list), icon = Icons.Default.Refresh, subtitle = if (isLoading) stringResource(R.string.synchronizing) else stringResource(R.string.reload_content), iconColor = MaterialTheme.colorScheme.primary, loading = isLoading) { viewModel.checkSavedCredentials(force = true); Toast.makeText(context, context.getString(R.string.synchronizing), Toast.LENGTH_SHORT).show() }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        val intervalText = when(updateInterval) { 0 -> stringResource(R.string.update_never); 6 -> stringResource(R.string.update_6h); 12 -> stringResource(R.string.update_12h); 24 -> stringResource(R.string.update_24h); 48 -> stringResource(R.string.update_48h); else -> "$updateInterval horas" }
-        SettingsItem(stringResource(R.string.auto_update), Icons.Default.Update, intervalText, MaterialTheme.colorScheme.primary) { onIntervalClick() }
+        SettingsItem(
+            title = stringResource(R.string.update_list),
+            icon = Icons.Default.Refresh,
+            subtitle = stringResource(if (isLoading) R.string.synchronizing else R.string.reload_content),
+            loading = isLoading,
+            showChevron = false
+        ) {
+            viewModel.checkSavedCredentials(force = true)
+            Toast.makeText(context, context.getString(R.string.synchronizing), Toast.LENGTH_SHORT).show()
+        }
+        SettingsDivider()
+        val intervalText = when (updateInterval) {
+            0 -> stringResource(R.string.update_never)
+            6 -> stringResource(R.string.update_6h)
+            12 -> stringResource(R.string.update_12h)
+            24 -> stringResource(R.string.update_24h)
+            48 -> stringResource(R.string.update_48h)
+            else -> stringResource(R.string.set_hours_n, updateInterval)
+        }
+        SettingsItem(stringResource(R.string.auto_update), Icons.Default.Update, value = intervalText, onClick = onIntervalClick)
     }
-    Spacer(modifier = Modifier.height(24.dp))
-    SettingsGroup("Informações do Dispositivo") {
-        SettingsItem(title = "Modelo do Aparelho", icon = Icons.Default.Devices, subtitle = deviceModel, onClick = { })
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(title = "Endereço MAC", icon = Icons.Default.Dns, subtitle = macAddress, onClick = { })
+}
+
+@Composable
+fun DeviceSettingsGroup() {
+    val context = LocalContext.current
+    val deviceModel = remember { "${Build.MANUFACTURER} ${Build.MODEL}".replaceFirstChar { it.titlecase() } }
+    val macAddress = remember { getMacAddress(context) }
+    SettingsGroup(stringResource(R.string.set_section_device)) {
+        SettingsInfoRow(stringResource(R.string.set_device_model), Icons.Default.Devices, deviceModel)
+        SettingsDivider()
+        SettingsInfoRow(stringResource(R.string.set_mac), Icons.Default.Dns, macAddress)
     }
 }
 
@@ -229,20 +361,29 @@ fun ParentalSettingsGroup(viewModel: PlayerViewModel, onAction: (String) -> Unit
     val shouldHideLocked by viewModel.shouldHideLockedCategories.collectAsState()
     val keywordFilters by viewModel.keywordFilters.collectAsState()
     val hasPin by viewModel.hasParentalPin.collectAsState()
-    SettingsGroup("Controle Parental Premium") {
-        var isSwitchFocused by remember { mutableStateOf(false) }
-        Row(modifier = Modifier.fillMaxWidth().onFocusChanged { isSwitchFocused = it.isFocused }.background(if (isSwitchFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else Color.Transparent).clickable { viewModel.setHideLockedCategories(!shouldHideLocked) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(modifier = Modifier.size(44.dp).background(if (isSwitchFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape).border(if (isSwitchFocused) 2.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(if (shouldHideLocked) Icons.Default.VisibilityOff else Icons.Default.Visibility, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
-                Spacer(modifier = Modifier.width(16.dp)); Column { Text("Ocultar Bloqueados", color = if (isSwitchFocused) MaterialTheme.colorScheme.primary else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp); Text("Esconde categorias trancadas das listas", color = if (isSwitchFocused) MaterialTheme.colorScheme.primary else StpOnSurfaceVariant, fontSize = 12.sp) }
-            }
-            Switch(checked = shouldHideLocked, onCheckedChange = { viewModel.setHideLockedCategories(it) }, colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary))
+    SettingsGroup(stringResource(R.string.set_section_parental)) {
+        SettingsItem(
+            stringResource(R.string.parental_control),
+            Icons.Default.Lock,
+            subtitle = stringResource(if (hasPin) R.string.manage_locks_pin else R.string.setup_pin_protection)
+        ) { if (hasPin) onAction("VERIFY") else onAction("CREATE") }
+        SettingsDivider()
+        SettingsSwitchRow(
+            title = stringResource(R.string.set_hide_locked),
+            subtitle = stringResource(R.string.set_hide_locked_desc),
+            icon = if (shouldHideLocked) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+            checked = shouldHideLocked
+        ) { viewModel.setHideLockedCategories(it) }
+        SettingsDivider()
+        SettingsItem(
+            stringResource(R.string.set_keyword_filter),
+            Icons.Default.FilterAlt,
+            subtitle = pluralStringResource(R.plurals.set_keyword_terms, keywordFilters.size, keywordFilters.size)
+        ) { if (hasPin) onAction("MANAGE_KEYWORDS") else onAction("CREATE") }
+        if (hasPin) {
+            SettingsDivider()
+            SettingsItem(stringResource(R.string.change_pin), Icons.Default.Password, subtitle = stringResource(R.string.change_security_code)) { onAction("CHANGE") }
         }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(stringResource(R.string.parental_control), Icons.Default.Lock, if (hasPin) stringResource(R.string.manage_locks_pin) else stringResource(R.string.setup_pin_protection), MaterialTheme.colorScheme.primary) { if (hasPin) onAction("VERIFY") else onAction("CREATE") }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(title = "Filtro de Palavras-Chave", icon = Icons.Default.FilterAlt, subtitle = "${keywordFilters.size} termos monitorados", iconColor = MaterialTheme.colorScheme.primary) { if (hasPin) onAction("MANAGE_KEYWORDS") else onAction("CREATE") }
-        if (hasPin) { HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f)); SettingsItem(stringResource(R.string.change_pin), Icons.Default.Password, stringResource(R.string.change_security_code), MaterialTheme.colorScheme.primary) { onAction("CHANGE") } }
     }
 }
 
@@ -256,26 +397,37 @@ fun PlaybackSettingsGroup(viewModel: PlayerViewModel) {
     var showResizeDialog by remember { mutableStateOf(false) }
     var showBufferDialog by remember { mutableStateOf(false) }
     var showDecodingDialog by remember { mutableStateOf(false) }
-    SettingsGroup("Configurações de Reprodução") {
-        val resizeModeLabel = when(defaultResizeMode) { androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"; androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Preencher"; else -> "Ajustar" }
-        SettingsItem(title = "Formato de Tela Padrão", icon = Icons.Default.AspectRatio, subtitle = resizeModeLabel, onClick = { showResizeDialog = true })
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(title = "Tamanho do Buffer", icon = Icons.Default.Timer, subtitle = if (bufferSize == 0) "Curto (Internet Rápida)" else "Longo (Internet Instável)", onClick = { showBufferDialog = true })
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(title = "Mecanismo de Decodificação", icon = Icons.Default.Memory, subtitle = if (decodingMode == 0) "Hardware (Melhor Performance)" else "Software (Maior Compatibilidade)", onClick = { showDecodingDialog = true })
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        var isAutoPlayFocused by remember { mutableStateOf(false) }
-        Row(modifier = Modifier.fillMaxWidth().onFocusChanged { isAutoPlayFocused = it.isFocused }.background(if (isAutoPlayFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else Color.Transparent).clickable { viewModel.setAutoPlayNext(!autoPlayNext) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(modifier = Modifier.size(44.dp).background(if (isAutoPlayFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape).border(if (isAutoPlayFocused) 2.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
-                Spacer(modifier = Modifier.width(16.dp)); Column { Text("Próximo Automaticamente", color = if (isAutoPlayFocused) MaterialTheme.colorScheme.primary else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp); Text("Inicia o próximo episódio sozinho", color = if (isAutoPlayFocused) MaterialTheme.colorScheme.primary else StpOnSurfaceVariant, fontSize = 12.sp) }
-            }
-            Switch(checked = autoPlayNext, onCheckedChange = { viewModel.setAutoPlayNext(it) }, colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary))
-        }
+    val fit = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+    val zoom = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    val fill = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
+    SettingsGroup(stringResource(R.string.playback_settings_title)) {
+        val resizeLabel = stringResource(when (defaultResizeMode) { zoom -> R.string.set_resize_zoom; fill -> R.string.set_resize_fill; else -> R.string.set_resize_fit })
+        SettingsItem(stringResource(R.string.set_resize_default), Icons.Default.AspectRatio, value = resizeLabel) { showResizeDialog = true }
+        SettingsDivider()
+        SettingsItem(stringResource(R.string.set_buffer), Icons.Default.Timer, subtitle = stringResource(if (bufferSize == 0) R.string.set_buffer_short else R.string.set_buffer_long)) { showBufferDialog = true }
+        SettingsDivider()
+        SettingsItem(stringResource(R.string.set_decoding), Icons.Default.Memory, subtitle = stringResource(if (decodingMode == 0) R.string.set_decoding_hw else R.string.set_decoding_sw)) { showDecodingDialog = true }
+        SettingsDivider()
+        SettingsSwitchRow(stringResource(R.string.set_autoplay), Icons.AutoMirrored.Filled.PlaylistPlay, autoPlayNext, subtitle = stringResource(R.string.set_autoplay_desc)) { viewModel.setAutoPlayNext(it) }
     }
-    if (showResizeDialog) SingleChoiceDialog("Formato Padrão", listOf(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT to "Ajustar (Original)", androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Zoom (Sem Bordas)", androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL to "Preencher (Esticar)"), defaultResizeMode) { viewModel.setDefaultResizeMode(it); showResizeDialog = false }
-    if (showBufferDialog) SingleChoiceDialog("Configurar Buffer", listOf(0 to "Curto (Internet Rápida)", 1 to "Longo (Internet Instável)"), bufferSize) { viewModel.setBufferSize(it); showBufferDialog = false }
-    if (showDecodingDialog) SingleChoiceDialog("Mecanismo de Vídeo", listOf(0 to "Hardware (Recomendado)", 1 to "Software"), decodingMode) { viewModel.setDecodingMode(it); showDecodingDialog = false }
+    if (showResizeDialog) SingleChoiceDialog(
+        stringResource(R.string.set_resize_default),
+        listOf(fit to stringResource(R.string.set_resize_fit_long), zoom to stringResource(R.string.set_resize_zoom_long), fill to stringResource(R.string.set_resize_fill_long)),
+        defaultResizeMode,
+        onDismiss = { showResizeDialog = false }
+    ) { viewModel.setDefaultResizeMode(it); showResizeDialog = false }
+    if (showBufferDialog) SingleChoiceDialog(
+        stringResource(R.string.set_buffer),
+        listOf(0 to stringResource(R.string.set_buffer_short), 1 to stringResource(R.string.set_buffer_long)),
+        bufferSize,
+        onDismiss = { showBufferDialog = false }
+    ) { viewModel.setBufferSize(it); showBufferDialog = false }
+    if (showDecodingDialog) SingleChoiceDialog(
+        stringResource(R.string.set_decoding),
+        listOf(0 to stringResource(R.string.set_decoding_hw), 1 to stringResource(R.string.set_decoding_sw)),
+        decodingMode,
+        onDismiss = { showDecodingDialog = false }
+    ) { viewModel.setDecodingMode(it); showDecodingDialog = false }
 }
 
 @Composable
@@ -283,35 +435,43 @@ fun AppearanceSettingsGroup(viewModel: PlayerViewModel) {
     val showClock by viewModel.showClock.collectAsState()
     val posterSize by viewModel.posterSize.collectAsState()
     val themeColor by viewModel.themeColor.collectAsState()
+    val isLargeText by viewModel.largeTextMode.collectAsState()
     var showPosterSizeDialog by remember { mutableStateOf(false) }
     var showColorDialog by remember { mutableStateOf(false) }
-    SettingsGroup("Personalização da Interface") {
-        var isClockFocused by remember { mutableStateOf(false) }
-        Row(modifier = Modifier.fillMaxWidth().onFocusChanged { isClockFocused = it.isFocused }.background(if (isClockFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else Color.Transparent).clickable { viewModel.setShowClock(!showClock) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(modifier = Modifier.size(44.dp).background(if (isClockFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape).border(if (isClockFocused) 2.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.AccessTime, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
-                Spacer(modifier = Modifier.width(16.dp)); Column { Text("Exibir Relógio", color = if (isClockFocused) MaterialTheme.colorScheme.primary else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp); Text("Mostra a hora no topo das telas", color = if (isClockFocused) MaterialTheme.colorScheme.primary else StpOnSurfaceVariant, fontSize = 12.sp) }
-            }
-            Switch(checked = showClock, onCheckedChange = { viewModel.setShowClock(it) }, colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary))
-        }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(title = "Tamanho dos Pôsteres", icon = Icons.Default.PhotoSizeSelectLarge, subtitle = when(posterSize) { 0.8f -> "Pequeno"; 1.2f -> "Grande"; else -> "Médio (Padrão)" }, onClick = { showPosterSizeDialog = true })
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(title = stringResource(R.string.appearance_settings_title), icon = Icons.Default.Palette, subtitle = stringResource(R.string.settings_subtitle), iconColor = Color(themeColor), onClick = { showColorDialog = true })
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        
-        val isLargeText by viewModel.largeTextMode.collectAsState()
-        var isLargeFocused by remember { mutableStateOf(false) }
-        Row(modifier = Modifier.fillMaxWidth().onFocusChanged { isLargeFocused = it.isFocused }.background(if (isLargeFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else Color.Transparent).clickable { viewModel.setLargeTextMode(!isLargeText) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(modifier = Modifier.size(44.dp).background(if (isLargeFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape).border(if (isLargeFocused) 2.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.TextFields, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
-                Spacer(modifier = Modifier.width(16.dp)); Column { Text(stringResource(R.string.large_text_mode), color = if (isLargeFocused) MaterialTheme.colorScheme.primary else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp); Text(stringResource(R.string.large_text_mode_desc), color = if (isLargeFocused) MaterialTheme.colorScheme.primary else StpOnSurfaceVariant, fontSize = 12.sp) }
-            }
-            Switch(checked = isLargeText, onCheckedChange = { viewModel.setLargeTextMode(it) }, colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary))
-        }
+    val colors = listOf(
+        0xFFFFD60A to stringResource(R.string.set_color_gold),
+        0xFF007AFF to stringResource(R.string.set_color_blue),
+        0xFFFF3B30 to stringResource(R.string.set_color_red),
+        0xFF34C759 to stringResource(R.string.set_color_green)
+    )
+    SettingsGroup(stringResource(R.string.appearance_settings_title)) {
+        SettingsSwitchRow(stringResource(R.string.set_clock), Icons.Default.AccessTime, showClock, subtitle = stringResource(R.string.set_clock_desc)) { viewModel.setShowClock(it) }
+        SettingsDivider()
+        SettingsSwitchRow(stringResource(R.string.large_text_mode), Icons.Default.TextFields, isLargeText, subtitle = stringResource(R.string.large_text_mode_desc)) { viewModel.setLargeTextMode(it) }
+        SettingsDivider()
+        val sizeLabel = stringResource(when (posterSize) { 0.8f -> R.string.set_size_small; 1.2f -> R.string.set_size_large; else -> R.string.set_size_medium })
+        SettingsItem(stringResource(R.string.set_poster_size), Icons.Default.PhotoSizeSelectLarge, value = sizeLabel) { showPosterSizeDialog = true }
+        SettingsDivider()
+        SettingsItem(
+            stringResource(R.string.set_theme_color),
+            Icons.Default.Palette,
+            value = colors.firstOrNull { it.first == themeColor }?.second,
+            trailingDot = Color(themeColor)
+        ) { showColorDialog = true }
     }
-    if (showPosterSizeDialog) SingleChoiceDialog(stringResource(R.string.appearance_settings_title), listOf(0.8f to "Pequeno", 1.0f to "Médio (Padrão)", 1.2f to "Grande"), posterSize) { viewModel.setPosterSize(it); showPosterSizeDialog = false }
-    if (showColorDialog) SingleChoiceDialog("Cor do Tema", listOf(0xFFFFD60A.toLong() to "Ouro (Padrão)", 0xFF007AFF.toLong() to "Azul", 0xFFFF3B30.toLong() to "Vermelho", 0xFF34C759.toLong() to "Verde"), themeColor) { viewModel.setThemeColor(it); showColorDialog = false }
+    if (showPosterSizeDialog) SingleChoiceDialog(
+        stringResource(R.string.set_poster_size),
+        listOf(0.8f to stringResource(R.string.set_size_small), 1.0f to stringResource(R.string.set_size_medium), 1.2f to stringResource(R.string.set_size_large)),
+        posterSize,
+        onDismiss = { showPosterSizeDialog = false }
+    ) { viewModel.setPosterSize(it); showPosterSizeDialog = false }
+    if (showColorDialog) SingleChoiceDialog(
+        stringResource(R.string.set_theme_color),
+        colors,
+        themeColor,
+        onDismiss = { showColorDialog = false },
+        swatch = { Color(it) }
+    ) { viewModel.setThemeColor(it); showColorDialog = false }
 }
 
 @Composable
@@ -320,28 +480,23 @@ fun BehaviorSettingsGroup(viewModel: PlayerViewModel) {
     val resumeLastChannel by viewModel.resumeLastChannel.collectAsState()
     val sleepTimerMinutes by viewModel.sleepTimerMinutes.collectAsState()
     var showSleepDialog by remember { mutableStateOf(false) }
-    SettingsGroup("Comportamento do Aplicativo") {
-        var isBootFocused by remember { mutableStateOf(false) }
-        Row(modifier = Modifier.fillMaxWidth().onFocusChanged { isBootFocused = it.isFocused }.background(if (isBootFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else Color.Transparent).clickable { viewModel.setStartOnBoot(!startOnBoot) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(modifier = Modifier.size(44.dp).background(if (isBootFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape).border(if (isBootFocused) 2.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.PowerSettingsNew, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
-                Spacer(modifier = Modifier.width(16.dp)); Column { Text("Iniciar com o Sistema", color = if (isBootFocused) MaterialTheme.colorScheme.primary else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp); Text("Abrir o app ao ligar o aparelho", color = if (isBootFocused) MaterialTheme.colorScheme.primary else StpOnSurfaceVariant, fontSize = 12.sp) }
-            }
-            Switch(checked = startOnBoot, onCheckedChange = { viewModel.setStartOnBoot(it) }, colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary))
-        }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        var isResumeFocused by remember { mutableStateOf(false) }
-        Row(modifier = Modifier.fillMaxWidth().onFocusChanged { isResumeFocused = it.isFocused }.background(if (isResumeFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else Color.Transparent).clickable { viewModel.setResumeLastChannel(!resumeLastChannel) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(modifier = Modifier.size(44.dp).background(if (isResumeFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.1f), CircleShape).border(if (isResumeFocused) 2.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.History, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp)) }
-                Spacer(modifier = Modifier.width(16.dp)); Column { Text("Retomar Último Canal", color = if (isResumeFocused) MaterialTheme.colorScheme.primary else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp); Text("Tocar último conteúdo ao abrir", color = if (isResumeFocused) MaterialTheme.colorScheme.primary else StpOnSurfaceVariant, fontSize = 12.sp) }
-            }
-            Switch(checked = resumeLastChannel, onCheckedChange = { viewModel.setResumeLastChannel(it) }, colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary))
-        }
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(title = "Temporizador (Sleep)", icon = Icons.Default.Snooze, subtitle = if (sleepTimerMinutes > 0) "Desliga em $sleepTimerMinutes min" else "Desativado", onClick = { showSleepDialog = true })
+    SettingsGroup(stringResource(R.string.behavior_settings_title)) {
+        SettingsSwitchRow(stringResource(R.string.set_start_boot), Icons.Default.PowerSettingsNew, startOnBoot, subtitle = stringResource(R.string.set_start_boot_desc)) { viewModel.setStartOnBoot(it) }
+        SettingsDivider()
+        SettingsSwitchRow(stringResource(R.string.set_resume_last), Icons.Default.History, resumeLastChannel, subtitle = stringResource(R.string.set_resume_last_desc)) { viewModel.setResumeLastChannel(it) }
+        SettingsDivider()
+        SettingsItem(
+            stringResource(R.string.set_sleep),
+            Icons.Default.Snooze,
+            value = if (sleepTimerMinutes > 0) stringResource(R.string.set_sleep_in, sleepTimerMinutes) else stringResource(R.string.set_sleep_off)
+        ) { showSleepDialog = true }
     }
-    if (showSleepDialog) SingleChoiceDialog("Temporizador", listOf(0 to "Desativado", 15 to "15 Minutos", 30 to "30 Minutos", 60 to "60 Minutos", 90 to "90 Minutos"), sleepTimerMinutes) { viewModel.startSleepTimer(it); showSleepDialog = false }
+    if (showSleepDialog) SingleChoiceDialog(
+        stringResource(R.string.set_sleep),
+        listOf(0 to stringResource(R.string.set_sleep_off)) + listOf(15, 30, 60, 90).map { it to stringResource(R.string.set_minutes_n, it) },
+        sleepTimerMinutes,
+        onDismiss = { showSleepDialog = false }
+    ) { viewModel.startSleepTimer(it); showSleepDialog = false }
 }
 
 @Composable
@@ -349,107 +504,60 @@ fun MaintenanceSettingsGroup(viewModel: PlayerViewModel) {
     val context = LocalContext.current
     val downloadSpeed by viewModel.downloadSpeed.collectAsState()
     val customUA by viewModel.customUserAgent.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsState()
     var showUADialog by remember { mutableStateOf(false) }
-    SettingsGroup("Performance e Rede") {
-        val isLoading by viewModel.isLoading.collectAsState()
-        SettingsItem(title = "Teste de Velocidade", icon = Icons.Default.Speed, subtitle = if (isLoading) "Testando velocidade..." else if (downloadSpeed > 0) String.format(java.util.Locale.US, "%.2f Mbps", downloadSpeed) else if (downloadSpeed < 0) "Erro no teste" else "Pronto para testar", loading = isLoading, onClick = { viewModel.runSpeedTest() })
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(title = "User-Agent Personalizado", icon = Icons.Default.Http, subtitle = if (customUA.isNullOrBlank()) "Padrão do Sistema" else customUA!!, onClick = { showUADialog = true })
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-        SettingsItem(title = "Limpar Cache de Imagens", icon = Icons.Default.DeleteSweep, subtitle = "Libera espaço apagando posters", onClick = { viewModel.clearImageCache(); Toast.makeText(context, "Cache limpo!", Toast.LENGTH_SHORT).show() })
+    SettingsGroup(stringResource(R.string.maintenance_settings_title)) {
+        SettingsItem(
+            stringResource(R.string.set_speed_test),
+            Icons.Default.Speed,
+            value = when {
+                isLoading -> stringResource(R.string.set_speed_testing)
+                downloadSpeed > 0 -> String.format(java.util.Locale.US, "%.1f Mbps", downloadSpeed)
+                downloadSpeed < 0 -> stringResource(R.string.set_speed_error)
+                else -> stringResource(R.string.set_speed_ready)
+            },
+            loading = isLoading,
+            showChevron = false
+        ) { viewModel.runSpeedTest() }
+        SettingsDivider()
+        SettingsItem(
+            stringResource(R.string.set_user_agent),
+            Icons.Default.Http,
+            subtitle = if (customUA.isNullOrBlank()) stringResource(R.string.set_user_agent_default) else customUA!!
+        ) { showUADialog = true }
+        SettingsDivider()
+        SettingsItem(stringResource(R.string.set_clear_cache), Icons.Default.DeleteSweep, subtitle = stringResource(R.string.set_clear_cache_desc), showChevron = false) {
+            viewModel.clearImageCache()
+            Toast.makeText(context, context.getString(R.string.set_cache_cleared), Toast.LENGTH_SHORT).show()
+        }
     }
-    if (showUADialog) { var uaValue by remember { mutableStateOf(customUA ?: "") }; AlertDialog(onDismissRequest = { showUADialog = false }, title = { Text("User-Agent", color = Color.White) }, text = { OutlinedTextField(value = uaValue, onValueChange = { uaValue = it }, placeholder = { Text("Ex: VLC/3.0.0") }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)) }, confirmButton = { Button(onClick = { viewModel.setCustomUserAgent(uaValue); showUADialog = false }) { Text("SALVAR") } }, containerColor = StpSurface) }
-}
-
-@Composable
-fun ProfileScreen(viewModel: PlayerViewModel, onNavigate: (Screen) -> Unit) {
-    val userInfo by viewModel.userInfo.collectAsState()
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val isWideScreen = configuration.screenWidthDp > 720
-    val isTVLayout = isLandscape || isWideScreen
-    Row(modifier = Modifier.fillMaxSize().background(StpBackground)) {
-        if (isTVLayout) PremiumNavigationRail(currentScreen = Screen.Profile, onNavigate = onNavigate)
-        Column(modifier = Modifier.fillMaxSize().padding(top = if (isTVLayout) 24.dp else 20.dp).padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { onNavigate(Screen.Home) }, modifier = Modifier.background(StpSurfaceHigh, CircleShape)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White) }
-                Spacer(modifier = Modifier.width(16.dp)); Text(stringResource(R.string.my_profile), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = if (isLandscape) 24.sp else 28.sp)
-            }
-            Spacer(modifier = Modifier.height(if (isLandscape) 24.dp else 32.dp))
-            Box(modifier = Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(StpSurface, Color.Black)), RoundedCornerShape(32.dp)).border(BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)), RoundedCornerShape(32.dp)).padding(if (isLandscape) 32.dp else 24.dp)) {
-                if (isLandscape) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(0.35f)) {
-                            Box(modifier = Modifier.size(120.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.Person, null, tint = Color.Black, modifier = Modifier.size(64.dp)) }
-                            Spacer(modifier = Modifier.height(16.dp)); Text(userInfo?.username ?: "Usuário", color = Color.White, fontWeight = FontWeight.Black, fontSize = 24.sp)
-                            Surface(color = StpSecondary.copy(alpha = 0.1f), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, StpSecondary.copy(alpha = 0.3f))) { Text(if (userInfo?.isTrial == true) " CONTA TESTE " else " ASSINATURA PREMIUM ", color = StpSecondary, fontSize = 11.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
-                        }
-                        Column(modifier = Modifier.weight(0.65f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            ProfileInfoItem(Icons.Default.Info, "Status do Servidor", userInfo?.status ?: "Ativo")
-                            ProfileInfoItem(Icons.Default.CalendarToday, "Início da Assinatura", userInfo?.createdAt ?: "N/A")
-                            ProfileInfoItem(Icons.Default.Warning, "Data de Vencimento", userInfo?.expiryDate ?: "N/A")
-                            val connectionsDisplay = if ((userInfo?.maxConnections ?: 1) <= 0 || (userInfo?.maxConnections ?: 1) > 100) "${userInfo?.activeConnections ?: 0} / Ilimitado" else "${userInfo?.activeConnections ?: 0} / ${userInfo?.maxConnections ?: 1}"
-                            ProfileInfoItem(Icons.Default.Devices, "Telas Simultâneas", connectionsDisplay)
-                        }
-                    }
-                } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(modifier = Modifier.size(88.dp).background(MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Default.Person, null, tint = Color.Black, modifier = Modifier.size(48.dp)) }
-                        Spacer(modifier = Modifier.height(20.dp)); Text(userInfo?.username ?: "Usuário", color = Color.White, fontWeight = FontWeight.Black, fontSize = 26.sp)
-                        Surface(color = StpSecondary.copy(alpha = 0.1f), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, StpSecondary.copy(alpha = 0.3f))) { Text(if (userInfo?.isTrial == true) " CONTA TESTE " else " ASSINATURA PREMIUM ", color = StpSecondary, fontSize = 11.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
-                        Spacer(modifier = Modifier.height(32.dp)); HorizontalDivider(color = StpOutline.copy(alpha = 0.3f)); Spacer(modifier = Modifier.height(24.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ProfileInfoItem(Icons.Default.Info, "Status", userInfo?.status ?: "Ativo")
-                            ProfileInfoItem(Icons.Default.CalendarToday, "Início", userInfo?.createdAt ?: "N/A")
-                            ProfileInfoItem(Icons.Default.Warning, "Vencimento", userInfo?.expiryDate ?: "N/A")
-                            ProfileInfoItem(Icons.Default.Devices, "Conexões", "${userInfo?.activeConnections ?: 0} / ${userInfo?.maxConnections ?: 1}")
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(32.dp))
-            SettingsGroup("GERENCIAR PERFIL") {
-                SettingsItem(title = "Trocar de Perfil", icon = Icons.Default.SwitchAccount, subtitle = "Escolher outro perfil da família", onClick = { viewModel.logoutProfile() })
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
-                SettingsItem(title = "Sair da Conta", icon = Icons.AutoMirrored.Filled.Logout, subtitle = "Encerrar sessão deste servidor", iconColor = StpRed, onClick = { viewModel.logout() })
-            }
-            Spacer(modifier = Modifier.height(100.dp))
+    if (showUADialog) {
+        var uaValue by remember { mutableStateOf(customUA ?: "") }
+        StpDialog(
+            title = stringResource(R.string.set_user_agent),
+            onDismiss = { showUADialog = false },
+            confirm = stringResource(R.string.set_save),
+            onConfirm = { viewModel.setCustomUserAgent(uaValue); showUADialog = false }
+        ) {
+            OutlinedTextField(
+                value = uaValue,
+                onValueChange = { uaValue = it },
+                placeholder = { Text(stringResource(R.string.set_user_agent_hint)) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = stpFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
 
 @Composable
-fun ProfileInfoItem(icon: ImageVector, label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.03f), RoundedCornerShape(12.dp)).padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Row(verticalAlignment = Alignment.CenterVertically) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)); Spacer(modifier = Modifier.width(12.dp)); Text(label, color = StpOnSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-        Text(value, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-fun SettingsGroup(title: String, content: @Composable () -> Unit) {
-    Column {
-        Text(text = title, color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 8.dp, bottom = 12.dp), letterSpacing = 1.5.sp)
-        Surface(color = StpSurface, shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, StpOutline.copy(alpha = 0.3f))) { Column { content() } }
-    }
-}
-
-@Composable
-fun SettingsItem(title: String, icon: ImageVector, subtitle: String, iconColor: Color = MaterialTheme.colorScheme.primary, loading: Boolean = false, onClick: () -> Unit) {
-    var isFocused by remember { mutableStateOf(false) }
-    Row(modifier = Modifier.fillMaxWidth().onFocusChanged { isFocused = it.isFocused }.background(if (isFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else Color.Transparent).clickable(enabled = !loading) { onClick() }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.size(44.dp).background(if (isFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else iconColor.copy(alpha = 0.1f), CircleShape).border(if (isFocused) 2.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape), contentAlignment = Alignment.Center) { if (loading) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = iconColor, strokeWidth = 2.dp) else Icon(icon, null, tint = if (isFocused) MaterialTheme.colorScheme.primary else iconColor, modifier = Modifier.size(22.dp)) }
-        Spacer(modifier = Modifier.width(16.dp)); Column(modifier = Modifier.weight(1f)) { Text(title, color = if (isFocused) MaterialTheme.colorScheme.primary else Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp); Text(subtitle, color = if (loading || isFocused) MaterialTheme.colorScheme.primary else StpOnSurfaceVariant, fontSize = 12.sp) }
-        if (!loading) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = if (isFocused) MaterialTheme.colorScheme.primary else StpOutline, modifier = Modifier.size(20.dp))
-    }
-}
-
-@Composable
-fun SupportSettingsGroup(appVersion: String) {
+fun SupportSettingsGroup(viewModel: PlayerViewModel, appVersion: String) {
     val context = LocalContext.current
     var showAboutDialog by remember { mutableStateOf(false) }
-    
-    SettingsGroup(stringResource(R.string.support_label).uppercase()) {
+
+    SettingsGroup(stringResource(R.string.support_label)) {
         SettingsItem(
             title = stringResource(R.string.contact_support),
             icon = Icons.Default.SupportAgent,
@@ -463,79 +571,498 @@ fun SupportSettingsGroup(appVersion: String) {
                 }
             }
         )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = StpOutline.copy(alpha = 0.5f))
+        SettingsDivider()
         SettingsItem(
             title = stringResource(R.string.about_the_app),
             icon = Icons.Default.Info,
-            subtitle = "Version $appVersion",
+            value = stringResource(R.string.set_version, appVersion),
             onClick = { showAboutDialog = true }
         )
     }
 
     if (showAboutDialog) {
-        AlertDialog(
-            onDismissRequest = { showAboutDialog = false },
-            title = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    AnimatedLogo(size = 64.dp)
-                    Spacer(Modifier.height(16.dp))
-                    Text(text = stringResource(R.string.app_name), color = Color.White, fontWeight = FontWeight.Black)
-                    Text(text = "Versão $appVersion", color = StpOnSurfaceVariant, fontSize = 12.sp)
-                }
-            },
-            text = {
-                Column {
-                    Text(
-                        text = stringResource(R.string.disclaimer_title),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.disclaimer_body),
-                        color = Color.White.copy(alpha = 0.7f),
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAboutDialog = false }) {
-                    Text("FECHAR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                }
-            },
-            containerColor = StpSurface,
-            shape = RoundedCornerShape(28.dp)
-        )
+        StpDialog(
+            title = null,
+            onDismiss = { showAboutDialog = false },
+            confirm = stringResource(R.string.set_close),
+            onConfirm = { showAboutDialog = false },
+            dismiss = null
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                AnimatedLogo(size = 64.dp)
+                Spacer(Modifier.height(12.dp))
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Text(stringResource(R.string.set_version, appVersion), style = MaterialTheme.typography.bodySmall, color = LiveMuted)
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(stringResource(R.string.disclaimer_title), style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.padding(bottom = 6.dp))
+            Text(stringResource(R.string.disclaimer_body), style = MaterialTheme.typography.bodySmall, color = LiveMuted)
+        }
     }
 }
 
 @Composable
 fun LanguageSettingsGroup(viewModel: PlayerViewModel, currentLanguage: String, onClick: () -> Unit) {
-    val languageName = when(currentLanguage) {
+    val languageName = when (currentLanguage) {
         "en" -> stringResource(R.string.english)
         "es" -> stringResource(R.string.spanish)
         else -> stringResource(R.string.portuguese)
     }
-    
-    SettingsGroup(stringResource(R.string.language_label).uppercase()) {
-        SettingsItem(
-            title = stringResource(R.string.select_language),
-            icon = Icons.Default.Language,
-            subtitle = languageName,
-            onClick = onClick
+    SettingsGroup(stringResource(R.string.language_label)) {
+        SettingsItem(title = stringResource(R.string.select_language), icon = Icons.Default.Language, value = languageName, onClick = onClick)
+    }
+}
+
+/* ---------------------------------------------------------------- Perfil */
+
+@Composable
+fun ProfileScreen(viewModel: PlayerViewModel, onNavigate: (Screen) -> Unit) {
+    val userInfo by viewModel.userInfo.collectAsState()
+    val layout = adaptiveLayout()
+    var showLogoutDialog by remember { mutableStateOf(false) }
+    val dash = "—"
+
+    Box(modifier = Modifier.fillMaxSize().background(LiveInk)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (layout.isWideLayout) Modifier else Modifier.statusBarsPadding())
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = if (layout.isWideLayout) layout.railReplacementWidth + 16.dp else 16.dp,
+                    end = layout.edgeEnd(16.dp),
+                    top = if (layout.isWideLayout) layout.contentTop else 12.dp
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SettingsRoundButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_label)) { onNavigate(Screen.Home) }
+                    Spacer(Modifier.width(14.dp))
+                    Text(stringResource(R.string.my_profile), style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    AvatarCircle(userInfo?.username, size = if (layout.isCompactHeight) 72.dp else 96.dp)
+                    Spacer(Modifier.height(14.dp))
+                    Text(userInfo?.username ?: stringResource(R.string.prof_user), style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(8.dp))
+                    StatusPill(isTrial = userInfo?.isTrial == true)
+                }
+
+                SettingsCard {
+                    SettingsInfoRow(stringResource(R.string.prof_status), Icons.Default.Info, userInfo?.status?.takeIf { it.isNotBlank() } ?: stringResource(R.string.prof_active))
+                    SettingsDivider()
+                    SettingsInfoRow(stringResource(R.string.prof_started), Icons.Default.CalendarToday, userInfo?.createdAt?.takeIf { it.isNotBlank() } ?: dash)
+                    SettingsDivider()
+                    SettingsInfoRow(stringResource(R.string.prof_expiry), Icons.Default.Event, userInfo?.expiryDate?.takeIf { it.isNotBlank() } ?: dash)
+                    SettingsDivider()
+                    val max = userInfo?.maxConnections ?: 1
+                    val maxLabel = if (max <= 0 || max > 100) stringResource(R.string.prof_unlimited) else max.toString()
+                    SettingsInfoRow(stringResource(R.string.prof_connections), Icons.Default.Devices, "${userInfo?.activeConnections ?: 0} / $maxLabel")
+                }
+
+                SettingsGroup(stringResource(R.string.prof_manage)) {
+                    SettingsItem(stringResource(R.string.prof_switch), Icons.Default.SwitchAccount, subtitle = stringResource(R.string.prof_switch_desc)) { viewModel.logoutProfile() }
+                    SettingsDivider()
+                    SettingsItem(stringResource(R.string.logout), Icons.AutoMirrored.Filled.Logout, subtitle = stringResource(R.string.prof_logout_desc), destructive = true, showChevron = false) { showLogoutDialog = true }
+                }
+                Spacer(Modifier.height(if (layout.isWideLayout) 32.dp else 120.dp))
+            }
+        }
+    }
+
+    if (showLogoutDialog) LogoutConfirmDialog(onConfirm = { showLogoutDialog = false; viewModel.logout() }, onDismiss = { showLogoutDialog = false })
+}
+
+/* ---------------------------------------------------------------- Componentes */
+
+/** Cartão da conta no topo das definições: avatar, nome, estado e vencimento. */
+@Composable
+private fun AccountHeaderCard(userInfo: UserInfo?, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(if (focused) Color.White else LiveSurface, label = "accBg")
+    val fg = if (focused) LiveInk else Color.White
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AvatarCircle(userInfo?.username, size = 52.dp, inverted = focused)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(userInfo?.username ?: stringResource(R.string.prof_user), style = MaterialTheme.typography.titleMedium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val expiry = userInfo?.expiryDate?.takeIf { it.isNotBlank() && it != "N/A" }
+            val line = buildString {
+                append(if (userInfo?.isTrial == true) stringResource(R.string.set_account_trial) else stringResource(R.string.set_account_active))
+                if (expiry != null) append(" · ").append(stringResource(R.string.set_expires, expiry))
+            }
+            Text(line, style = MaterialTheme.typography.bodySmall, color = if (focused) LiveInk.copy(alpha = 0.65f) else LiveMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = if (focused) LiveInk else LiveMuted)
+    }
+}
+
+@Composable
+private fun AvatarCircle(name: String?, size: androidx.compose.ui.unit.Dp, inverted: Boolean = false) {
+    val initial = name?.trim()?.firstOrNull()?.uppercaseChar()
+    Box(
+        modifier = Modifier.size(size).clip(CircleShape).background(if (inverted) LiveInk else LiveSurfaceHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        if (initial != null) {
+            Text(initial.toString(), style = if (size > 64.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge, color = Color.White)
+        } else {
+            Icon(Icons.Default.Person, null, tint = Color.White, modifier = Modifier.size(size * 0.5f))
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(isTrial: Boolean) {
+    Row(
+        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(LiveSurfaceHigh).padding(horizontal = 12.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(if (isTrial) MaterialTheme.colorScheme.primary else Color(0xFF34C759)))
+        Text(stringResource(if (isTrial) R.string.set_account_trial else R.string.set_account_active), style = MaterialTheme.typography.labelMedium, color = Color.White)
+    }
+}
+
+/** Seção: título discreto + cartão. */
+@Composable
+fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = LiveMuted, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+        SettingsCard(content)
+    }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(LiveSurface).padding(vertical = 4.dp), content = content)
+}
+
+@Composable
+private fun SettingsDivider() {
+    Box(Modifier.fillMaxWidth().padding(start = 64.dp, end = 16.dp).height(1.dp).background(Color.White.copy(alpha = 0.06f)))
+}
+
+@Composable
+private fun SettingsIconTile(icon: ImageVector, focused: Boolean, destructive: Boolean = false, loading: Boolean = false) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (focused) LiveInk.copy(alpha = 0.08f) else if (destructive) DestructiveRed.copy(alpha = 0.14f) else LiveSurfaceHigh),
+        contentAlignment = Alignment.Center
+    ) {
+        if (loading) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = if (focused) LiveInk else Color.White, strokeWidth = 2.dp)
+        else Icon(icon, null, tint = if (destructive) DestructiveRed else if (focused) LiveInk else Color.White, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** Linha de definição: ícone, título, descrição ou valor à direita. Foco (TV): fundo branco. */
+@Composable
+fun SettingsItem(
+    title: String,
+    icon: ImageVector,
+    subtitle: String? = null,
+    value: String? = null,
+    loading: Boolean = false,
+    destructive: Boolean = false,
+    showChevron: Boolean = true,
+    trailingDot: Color? = null,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(if (focused) Color.White else Color.Transparent, label = "setBg")
+    val titleColor = when { focused -> LiveInk; destructive -> DestructiveRed; else -> Color.White }
+    val mutedColor = if (focused) LiveInk.copy(alpha = 0.6f) else LiveMuted
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(enabled = !loading, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsIconTile(icon, focused, destructive, loading)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = mutedColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (trailingDot != null) {
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.size(14.dp).clip(CircleShape).background(trailingDot))
+        }
+        if (!value.isNullOrBlank()) {
+            Spacer(Modifier.width(10.dp))
+            Text(value, style = MaterialTheme.typography.bodyMedium, color = mutedColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+        }
+        if (showChevron) {
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = mutedColor, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+/** Linha só de leitura (rótulo à esquerda, valor à direita). */
+@Composable
+private fun SettingsInfoRow(label: String, icon: ImageVector, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 36.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsIconTile(icon, focused = false)
+        Spacer(Modifier.width(14.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = Color.White, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(10.dp))
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = LiveMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = 220.dp))
+    }
+}
+
+/** Linha com interruptor: a linha inteira é o alvo (um só foco na TV). */
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    icon: ImageVector?,
+    checked: Boolean,
+    subtitle: String? = null,
+    compact: Boolean = false,
+    onChange: (Boolean) -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(if (focused) Color.White else Color.Transparent, label = "swBg")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = if (compact) 48.dp else 56.dp)
+            .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            SettingsIconTile(icon, focused)
+            Spacer(Modifier.width(14.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = if (focused) LiveInk else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = if (focused) LiveInk.copy(alpha = 0.6f) else LiveMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = LiveInk,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = if (focused) LiveInk.copy(alpha = 0.5f) else LiveMuted,
+                uncheckedTrackColor = if (focused) LiveInk.copy(alpha = 0.1f) else LiveSurfaceHigh,
+                uncheckedBorderColor = Color.Transparent
+            )
         )
     }
 }
 
 @Composable
-fun <T> SingleChoiceDialog(title: String, options: List<Pair<T, String>>, currentSelected: T, onSelect: (T) -> Unit) {
-    AlertDialog(onDismissRequest = { }, title = { Text(title, color = Color.White) }, text = { Column { options.forEach { (value, label) -> Row(modifier = Modifier.fillMaxWidth().clickable { onSelect(value) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) { RadioButton(selected = currentSelected == value, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary)); Spacer(modifier = Modifier.width(12.dp)); Text(label, color = Color.White) } } } }, confirmButton = { }, containerColor = StpSurface)
+private fun SettingsRoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(if (focused) Color.White else LiveSurface)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, label, tint = if (focused) LiveInk else Color.White, modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun stpFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Color.White,
+    unfocusedTextColor = Color.White,
+    focusedBorderColor = Color.White,
+    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+    focusedLabelColor = Color.White,
+    unfocusedLabelColor = LiveMuted,
+    cursorColor = MaterialTheme.colorScheme.primary,
+    focusedContainerColor = LiveSurfaceHigh,
+    unfocusedContainerColor = LiveSurfaceHigh,
+    focusedPlaceholderColor = LiveMuted,
+    unfocusedPlaceholderColor = LiveMuted,
+    errorBorderColor = DestructiveRed,
+    errorLabelColor = DestructiveRed
+)
+
+/** Diálogo no visual do app: título, conteúdo, botões à direita. */
+@Composable
+private fun StpDialog(
+    title: String?,
+    onDismiss: () -> Unit,
+    confirm: String,
+    onConfirm: () -> Unit,
+    dismiss: String? = stringResource(R.string.cancel),
+    confirmDestructive: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val isTv = adaptiveLayout().isTv
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 440.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(LiveSurface)
+                .padding(24.dp)
+        ) {
+            if (title != null) {
+                Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Spacer(Modifier.height(14.dp))
+            }
+            Column(Modifier.weight(1f, fill = false), content = content)
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
+                if (dismiss != null) HeroButton(text = dismiss, icon = Icons.Default.Close, primary = false, isTv = isTv, onClick = onDismiss)
+                HeroButton(
+                    text = confirm,
+                    icon = if (confirmDestructive) Icons.AutoMirrored.Filled.Logout else Icons.Default.Check,
+                    primary = !confirmDestructive,
+                    isTv = isTv,
+                    onClick = onConfirm
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogoutConfirmDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    StpDialog(
+        title = stringResource(R.string.set_logout_title),
+        onDismiss = onDismiss,
+        confirm = stringResource(R.string.logout),
+        onConfirm = onConfirm,
+        confirmDestructive = true
+    ) {
+        Text(stringResource(R.string.set_logout_text), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+    }
+}
+
+@Composable
+fun <T> SingleChoiceDialog(
+    title: String,
+    options: List<Pair<T, String>>,
+    currentSelected: T,
+    onDismiss: () -> Unit = {},
+    swatch: ((T) -> Color)? = null,
+    onSelect: (T) -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 440.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(LiveSurface)
+                .padding(vertical = 20.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(horizontal = 24.dp))
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
+                options.forEach { (value, label) ->
+                    val selected = currentSelected == value
+                    var focused by remember { mutableStateOf(false) }
+                    val bg by animateColorAsState(if (focused) Color.White else Color.Transparent, label = "choiceBg")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(bg)
+                            .onFocusChanged { focused = it.isFocused }
+                            .clickable { onSelect(value) }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (swatch != null) {
+                            Box(Modifier.size(18.dp).clip(CircleShape).background(swatch(value)))
+                            Spacer(Modifier.width(12.dp))
+                        }
+                        Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = if (focused) LiveInk else Color.White, modifier = Modifier.weight(1f))
+                        if (selected) Icon(Icons.Default.Check, null, tint = if (focused) LiveInk else MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 fun KeywordManagerDialog(keywords: Set<String>, onAdd: (String) -> Unit, onRemove: (String) -> Unit, onDismiss: () -> Unit) {
     var newKeyword by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Filtro Automático", color = Color.White) }, text = { Column { Text("Categorias que contenham estas palavras serão bloqueadas automaticamente ao carregar a lista.", color = StpOnSurfaceVariant, fontSize = 13.sp); Spacer(modifier = Modifier.height(16.dp)); OutlinedTextField(value = newKeyword, onValueChange = { newKeyword = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text("Nova palavra (ex: XXX)") }, trailingIcon = { IconButton(onClick = { if (newKeyword.isNotBlank()) { onAdd(newKeyword); newKeyword = "" } }) { Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary) } }, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)); Spacer(modifier = Modifier.height(16.dp)); LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) { items(keywords.toList()) { keyword -> Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text(keyword, color = Color.White); IconButton(onClick = { onRemove(keyword) }) { Icon(Icons.Default.Delete, null, tint = StpRed, modifier = Modifier.size(20.dp)) } } } } } }, confirmButton = { TextButton(onClick = onDismiss) { Text("FECHAR", color = MaterialTheme.colorScheme.primary) } }, containerColor = StpSurface)
+    val add = { if (newKeyword.isNotBlank()) { onAdd(newKeyword.trim()); newKeyword = "" } }
+    StpDialog(
+        title = stringResource(R.string.set_keyword_dialog_title),
+        onDismiss = onDismiss,
+        confirm = stringResource(R.string.set_close),
+        onConfirm = onDismiss,
+        dismiss = null
+    ) {
+        Text(stringResource(R.string.set_keyword_dialog_desc), style = MaterialTheme.typography.bodySmall, color = LiveMuted)
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = newKeyword,
+            onValueChange = { newKeyword = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text(stringResource(R.string.set_keyword_hint)) },
+            trailingIcon = {
+                IconButton(onClick = add) { Icon(Icons.Default.Add, stringResource(R.string.set_add), tint = Color.White) }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { add() }),
+            shape = RoundedCornerShape(12.dp),
+            colors = stpFieldColors()
+        )
+        Spacer(Modifier.height(12.dp))
+        if (keywords.isEmpty()) {
+            Text(stringResource(R.string.set_keyword_empty), style = MaterialTheme.typography.bodySmall, color = LiveMuted, modifier = Modifier.padding(vertical = 8.dp))
+        } else {
+            LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
+                items(keywords.toList().sorted(), key = { it }) { keyword ->
+                    var focused by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (focused) Color.White else Color.Transparent)
+                            .onFocusChanged { focused = it.isFocused }
+                            .clickable(onClickLabel = stringResource(R.string.set_remove)) { onRemove(keyword) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(keyword, style = MaterialTheme.typography.bodyLarge, color = if (focused) LiveInk else Color.White, modifier = Modifier.weight(1f))
+                        Icon(Icons.Default.Delete, stringResource(R.string.set_remove), tint = DestructiveRed, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+    }
 }

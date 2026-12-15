@@ -1,5 +1,18 @@
 package com.stpplay.android.ui
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.res.stringResource
+import com.stpplay.android.R
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -126,9 +139,9 @@ fun PlayerApp() {
     val activity = context.findActivity()
 
     val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val isWideScreen = configuration.screenWidthDp > 720
-    val isTVLayout = isLandscape || isWideScreen
+    val isLandscape = adaptiveLayout().isLandscape
+    val isWideScreen = adaptiveLayout().isLargeScreen
+    val isTVLayout = adaptiveLayout().isWideLayout
 
     LaunchedEffect(currentScreen) { selectedGroup = null }
 
@@ -184,7 +197,9 @@ fun PlayerApp() {
             hasParentalPin = hasParentalPin,
             onVerifyPin = { viewModel.verifyParentalPin(it) },
             onSelect = { viewModel.selectProfile(it) },
-            onCreate = { name, isKids -> viewModel.createProfile(name, isKids, 0) }
+            onCreate = { name, isKids, color -> viewModel.createProfile(name, isKids, color) },
+            onUpdate = { viewModel.updateProfile(it) },
+            onDelete = { viewModel.deleteProfile(it) }
         )
     } else {
         if (isTVLayout) {
@@ -225,6 +240,12 @@ fun PlayerApp() {
                         Screen.Profile -> ProfileScreen(viewModel, onNavigate = { currentScreen = it })
                     }
                 }
+
+                // Abas no topo (substitui o menu lateral), por cima do conteúdo
+                TvTopNavigation(
+                    currentScreen = currentScreen,
+                    onNavigate = { currentScreen = it }
+                )
             }
         } else {
             // LAYOUT PARA SMARTPHONE (Menu Inferior Imersivo)
@@ -260,15 +281,13 @@ fun PlayerApp() {
                                 onProfileClick = { currentScreen = Screen.Profile }
                             )
                             Screen.Live -> {
-                                CategorizedFlowScreen("CANAIS AO VIVO", channels.filter { it.type == ContentType.LIVE }, favorites, viewModel, selectedGroup, { selectedGroup = it }, onShowDetail = { detailChannel = it })
+                                MobileLiveScreen(viewModel, favorites, onShowDetail = { detailChannel = it })
                             }
                             Screen.Movies -> {
-                                val movies = channels.filter { it.type == ContentType.MOVIE }
-                                CategorizedFlowScreen("FILMES", movies, favorites, viewModel, selectedGroup, { selectedGroup = it }, onShowDetail = { detailChannel = it })
+                                MobileVodScreen(viewModel, favorites, ContentType.MOVIE, onShowDetail = { detailChannel = it })
                             }
                             Screen.Series -> {
-                                val series = channels.filter { it.type == ContentType.SERIES }
-                                CategorizedFlowScreen("SÉRIES", series, favorites, viewModel, selectedGroup, { selectedGroup = it }, onShowDetail = { detailChannel = it })
+                                MobileVodScreen(viewModel, favorites, ContentType.SERIES, onShowDetail = { detailChannel = it })
                             }
                             Screen.Settings -> Box(modifier = contentModifier) { SettingsScreen(viewModel, onNavigate = { currentScreen = it }) }
                             Screen.Profile -> Box(modifier = contentModifier) { ProfileScreen(viewModel, onNavigate = { currentScreen = it }) }
@@ -280,36 +299,80 @@ fun PlayerApp() {
     }
 }
 
+/**
+ * Barra de navegação flutuante do celular: pílula escura translúcida, afastada das bordas.
+ * Item ativo: ícone preenchido e texto brancos + ponto dourado. Inativos: ícone de contorno, cinza.
+ */
 @Composable
 fun PremiumBottomNavigation(currentScreen: Screen, onScreenSelected: (Screen) -> Unit) {
-    GlassySurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    val items = listOf(
+        Triple(Screen.Home, stringResource(R.string.nav_home), Icons.Outlined.Home),
+        Triple(Screen.Live, stringResource(R.string.nav_live), Icons.Outlined.Tv),
+        Triple(Screen.Movies, stringResource(R.string.movies_title), Icons.Outlined.Movie),
+        Triple(Screen.Series, stringResource(R.string.series_title), Icons.Outlined.VideoLibrary),
+        Triple(Screen.Settings, stringResource(R.string.settings_title), Icons.Outlined.Settings)
+    )
+    val navLabel = stringResource(R.string.nav_main)
+    val pill = RoundedCornerShape(24.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
     ) {
-        NavigationBar(
-            containerColor = Color.Transparent,
-            tonalElevation = 0.dp,
-            // Desativamos os insets automáticos para controlar manualmente com o padding
-            windowInsets = WindowInsets(0, 0, 0, 0),
+        Row(
             modifier = Modifier
-                .navigationBarsPadding() // Garante que o conteúdo fique ACIMA dos botões do sistema
-                .height(76.dp) // Altura fixa generosa apenas para os ícones e labels
+                .fillMaxWidth()
+                .height(68.dp)
+                .shadow(24.dp, pill, ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(pill)
+                .background(Color(0xFF1C1C1F).copy(alpha = 0.94f))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), pill)
+                .padding(horizontal = 6.dp)
+                .semantics { contentDescription = navLabel },
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val screens = listOf(Screen.Home, Screen.Live, Screen.Movies, Screen.Series, Screen.Settings)
-            screens.forEach { screen ->
-                NavigationBarItem(
-                    selected = currentScreen == screen,
-                    onClick = { onScreenSelected(screen) },
-                    icon = { Icon(screen.icon, contentDescription = screen.label, modifier = Modifier.size(24.dp)) },
-                    label = { Text(screen.label, fontSize = 10.sp, fontWeight = FontWeight.Bold) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        unselectedIconColor = StpOnSurfaceVariant,
-                        unselectedTextColor = StpOnSurfaceVariant,
-                        indicatorColor = Color.Transparent
-                    )
+            items.forEach { (screen, label, outlinedIcon) ->
+                val selected = currentScreen == screen
+                val tint by animateColorAsState(
+                    if (selected) Color.White else Color(0xFFA1A1AA), label = "navTint"
                 )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(18.dp))
+                        .selectable(
+                            selected = selected,
+                            role = androidx.compose.ui.semantics.Role.Tab,
+                            onClick = { onScreenSelected(screen) }
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = if (selected) screen.icon else outlinedIcon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = label,
+                        color = tint,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        Modifier
+                            .size(4.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    )
+                }
             }
         }
     }
@@ -338,10 +401,10 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
     val lifecycleOwner = LocalLifecycleOwner.current
     
     val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val isWideScreen = configuration.screenWidthDp > 720
-    val isTVLayout = isLandscape || isWideScreen
-    val isCompactHeight = configuration.screenHeightDp < 500
+    val isLandscape = adaptiveLayout().isLandscape
+    val isWideScreen = adaptiveLayout().isLargeScreen
+    val isTVLayout = adaptiveLayout().isWideLayout
+    val isCompactHeight = adaptiveLayout().isCompactHeight
 
     val bufferSize by viewModel.bufferSize.collectAsState()
     val decodingMode by viewModel.decodingMode.collectAsState()
@@ -414,6 +477,10 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
     var playbackSpeed by remember { mutableStateOf(1.0f) }
     var showBingeOverlay by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
+    var isBuffering by remember { mutableStateOf(true) }
+    // Retorno visual do toque duplo (avançar/voltar 10s)
+    var seekFeedbackKey by remember { mutableIntStateOf(0) }
+    var seekFeedbackForward by remember { mutableStateOf(true) }
 
     val playPauseFocusRequester = remember { FocusRequester() }
     val progressFocusRequester = remember { FocusRequester() }
@@ -483,6 +550,7 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
         }
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { 
+                isBuffering = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
                 if (state == Player.STATE_READY) {
                     duration = player.duration
                     playbackError = null
@@ -505,11 +573,11 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 android.util.Log.e("PlayerError", "Erro ExoPlayer: ${error.errorCodeName} (${error.errorCode})")
                 playbackError = when (error.errorCode) {
-                    androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "Sem conexão com a internet."
+                    androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> context.getString(R.string.player_err_internet)
                     androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
-                    androidx.media3.common.PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE -> "O link do canal está offline ou é inválido."
-                    androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED -> "Este formato de vídeo não é suportado pelo seu hardware."
-                    else -> "Não foi possível reproduzir este conteúdo. Tente novamente mais tarde."
+                    androidx.media3.common.PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE -> context.getString(R.string.player_err_offline)
+                    androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED -> context.getString(R.string.player_err_format)
+                    else -> context.getString(R.string.player_err_generic)
                 }
             }
             override fun onPlayWhenReadyChanged(p: Boolean, r: Int) { 
@@ -559,6 +627,10 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
         return if (h > 0) String.format(Locale.US, "%02d:%02d:%02d", h, m, s) else String.format(Locale.US, "%02d:%02d", m, s) 
     }
 
+    val layout = adaptiveLayout()
+    val isLive = channel.type == ContentType.LIVE
+    val progressFraction = if (duration > 0) (currentTime.toFloat() / duration).coerceIn(0f, 1f) else 0f
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -570,29 +642,24 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                 if (keyEvent.key == Key.Back) return@onKeyEvent false
 
                 lastInteraction = System.currentTimeMillis()
-                
-                // Se controles estiverem ocultos, qualquer tecla (exceto Back) deve mostrá-los
+
+                // Controles escondidos: qualquer tecla (menos Voltar) mostra os controles
                 if (!showControls && !showQuickMenu && !showTrackDialog) {
                     showControls = true
-                    
                     when (keyEvent.key) {
-                        Key.DirectionCenter, Key.Enter -> { 
-                            if (player.isPlaying) player.pause() else player.play()
-                        }
+                        Key.DirectionCenter, Key.Enter -> { if (player.isPlaying) player.pause() else player.play() }
                         Key.DirectionUp -> viewModel.playPreviousEpisode()
                         Key.DirectionDown -> viewModel.playNextEpisode()
                     }
                     return@onKeyEvent true
                 }
 
-                // Se controles estiverem visíveis, lidar APENAS com teclas de escape/atalhos globais que NÃO sejam navegação
                 if (keyEvent.key == Key.Escape) {
                     showQuickMenu = false
                     showTrackDialog = false
                     showControls = false
                     return@onKeyEvent true
                 }
-                
                 false
             }
             .pointerInput(Unit) {
@@ -601,17 +668,17 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                         if (!isInPipMode) {
                             if (showQuickMenu) showQuickMenu = false
                             else if (showTrackDialog) showTrackDialog = false
+                            else if (showControls) showControls = false
                             else lastInteraction = System.currentTimeMillis()
                         }
                     },
                     onDoubleTap = { offset ->
-                        val isRightSide = offset.x > size.width / 2
-                        if (isRightSide) {
-                            player.seekTo(player.currentPosition + 10000)
-                        } else {
-                            player.seekTo(player.currentPosition - 10000)
+                        if (!isLive) {
+                            val isRightSide = offset.x > size.width / 2
+                            player.seekTo((player.currentPosition + if (isRightSide) 10000 else -10000).coerceAtLeast(0))
+                            seekFeedbackForward = isRightSide
+                            seekFeedbackKey++
                         }
-                        lastInteraction = System.currentTimeMillis()
                     }
                 )
             }
@@ -628,33 +695,29 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                             val delta = -(dragAmount / 50).toInt()
                             val newVol = (currentVol + delta).coerceIn(0, maxVol)
                             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
-                            
                             gestureIcon = if (newVol == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp
-                            gestureText = "Volume"
+                            gestureText = context.getString(R.string.player_volume)
                             gestureProgress = newVol.toFloat() / maxVol
                         } else {
-                            // BRIGHTNESS
+                            // BRILHO
                             activity?.let { act ->
                                 val params = act.window.attributes
                                 val currentBrightness = if (params.screenBrightness < 0) 0.5f else params.screenBrightness
-                                val delta = -dragAmount / 1000f
-                                val newBrightness = (currentBrightness + delta).coerceIn(0.01f, 1.0f)
+                                val newBrightness = (currentBrightness - dragAmount / 1000f).coerceIn(0.01f, 1.0f)
                                 params.screenBrightness = newBrightness
                                 act.window.attributes = params
-                                
                                 gestureIcon = Icons.Default.Brightness6
-                                gestureText = "Brilho"
+                                gestureText = context.getString(R.string.player_brightness)
                                 gestureProgress = newBrightness
                             }
                         }
-                        lastInteraction = System.currentTimeMillis()
                     }
                 )
             }
     ) {
         AndroidView(
-            factory = { ctx -> 
-                PlayerView(ctx).apply { 
+            factory = { ctx ->
+                PlayerView(ctx).apply {
                     this.player = player
                     useController = false
                     keepScreenOn = true
@@ -662,418 +725,358 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                     // Impedir que o PlayerView roube o foco do Compose no Android TV
                     isFocusable = false
                     isFocusableInTouchMode = false
-                } 
-            }, 
-            update = { view -> view.resizeMode = resizeMode }, 
+                }
+            },
+            update = { view -> view.resizeMode = resizeMode },
             modifier = Modifier.fillMaxSize()
         )
-        
-        // Gesture Feedback Overlay
+
+        // Carregando (só quando os controles estão escondidos, para não brigar com o botão central)
+        if (isBuffering && playbackError == null && !showControls && !isInPipMode) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 3.dp,
+                modifier = Modifier.align(Alignment.Center).size(48.dp)
+            )
+        }
+
+        // Toque duplo: retorno visual de 10 s à esquerda ou à direita
+        if (seekFeedbackKey > 0) {
+            var visible by remember { mutableStateOf(false) }
+            LaunchedEffect(seekFeedbackKey) { visible = true; delay(650); visible = false }
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(300)),
+                modifier = Modifier.align(if (seekFeedbackForward) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 56.dp)
+            ) {
+                Column(
+                    modifier = Modifier.size(96.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(if (seekFeedbackForward) Icons.Default.FastForward else Icons.Default.FastRewind, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                    Text(stringResource(R.string.player_seek, 10), style = MaterialTheme.typography.labelMedium, color = Color.White)
+                }
+            }
+        }
+
+        // Volume / brilho
         AnimatedVisibility(
             visible = showGestureFeedback,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            Surface(
-                color = Color.Black.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.size(120.dp)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                    .width(220.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(16.dp)
-                ) {
-                    Icon(gestureIcon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(gestureText, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { gestureProgress },
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.White.copy(alpha = 0.2f),
-                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
-                    )
+                Icon(gestureIcon, contentDescription = gestureText, tint = Color.White, modifier = Modifier.size(22.dp))
+                Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f))) {
+                    Box(Modifier.fillMaxWidth(gestureProgress.coerceIn(0f, 1f)).fillMaxHeight().background(Color.White))
                 }
             }
         }
 
-        // Main Controls Overlay
+        // CONTROLES
         AnimatedVisibility(
-            visible = showControls && !isInPipMode, 
-            enter = fadeIn(tween(250)), 
+            visible = showControls && !isInPipMode,
+            enter = fadeIn(tween(200)),
             exit = fadeOut(tween(250))
         ) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f))) {
-                // Top Header
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.75f),
+                            0.28f to Color.Black.copy(alpha = 0.15f),
+                            0.6f to Color.Black.copy(alpha = 0.15f),
+                            1f to Color.Black.copy(alpha = 0.85f)
+                        )
+                    )
+            ) {
+                // Topo: voltar, título e ajuste de tela
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.8f), Color.Transparent)))
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = if (isCompactHeight) 8.dp else 16.dp), 
+                        .padding(horizontal = layout.edgeEnd(16.dp), vertical = layout.edgeVertical(if (isCompactHeight) 8.dp else 14.dp)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    var isBackFocused by remember { mutableStateOf(false) }
-                    IconButton(
-                        onClick = { showExitDialog = true }, 
-                        modifier = Modifier
-                            .size(if (isCompactHeight) 36.dp else 44.dp)
-                            .onFocusChanged { isBackFocused = it.isFocused }
-                            .background(if (isBackFocused) Color.White.copy(0.3f) else Color.White.copy(0.1f), CircleShape)
-                            .border(if (isBackFocused) 2.dp else 0.dp, Color.White, CircleShape)
-                    ) { 
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White, modifier = Modifier.size(if (isCompactHeight) 20.dp else 24.dp)) 
+                    PlayerRoundButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_label), onTouch = { lastInteraction = System.currentTimeMillis() }) { showExitDialog = true }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(channel.name, style = if (isCompactHeight) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val subtitle = if (isLive) currentProgram?.title else channel.group
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            channel.name, 
-                            color = Color.White, 
-                            fontWeight = FontWeight.Bold, 
-                            fontSize = if (isCompactHeight) 16.sp else 18.sp, 
-                            maxLines = 1, 
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            if (channel.type == ContentType.LIVE && currentProgram != null) (currentProgram?.title ?: "Ao Vivo") else (channel.group ?: "Reproduzindo"), 
-                            color = MaterialTheme.colorScheme.primary, 
-                            fontSize = if (isCompactHeight) 11.sp else 12.sp, 
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    var isFullscreenFocused by remember { mutableStateOf(false) }
-                    IconButton(
-                        onClick = { 
-                            resizeMode = when(resizeMode) { 
-                                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                else -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT 
-                            }
-                            lastInteraction = System.currentTimeMillis() 
-                        },
-                        modifier = Modifier
-                            .onFocusChanged { isFullscreenFocused = it.isFocused }
-                            .background(if (isFullscreenFocused) Color.White.copy(0.2f) else Color.Transparent, CircleShape)
-                            .border(if (isFullscreenFocused) 2.dp else 0.dp, Color.White, CircleShape)
-                    ) { 
-                        Icon(if (resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT) Icons.Default.Fullscreen else Icons.Default.FullscreenExit, null, tint = Color.White) 
+                    Spacer(Modifier.width(12.dp))
+                    PlayerRoundButton(
+                        if (resizeMode == androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT) Icons.Default.Fullscreen else Icons.Default.FullscreenExit,
+                        stringResource(R.string.player_resize),
+                        onTouch = { lastInteraction = System.currentTimeMillis() }
+                    ) {
+                        resizeMode = when (resizeMode) {
+                            androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
+                            else -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                        lastInteraction = System.currentTimeMillis()
                     }
                 }
-                
-                // Central Controls
+
+                // Centro: anterior, -10s, play/pause, +10s, próximo
                 Row(
-                    modifier = Modifier.align(Alignment.Center), 
-                    verticalAlignment = Alignment.CenterVertically, 
-                    horizontalArrangement = Arrangement.spacedBy(if (isTVLayout) 16.dp else 12.dp)
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactHeight) 14.dp else 22.dp)
                 ) {
-                    // Função auxiliar para garantir simetria absoluta em todos os controles
-                    @Composable
-                    fun ControlButton(icon: ImageVector, isLarge: Boolean = false, requester: FocusRequester? = null, onClick: () -> Unit) {
-                        var isFocused by remember { mutableStateOf(false) }
-                        val size = if (isTVLayout) {
-                            if (isLarge) 52.dp else 44.dp
-                        } else {
-                            if (isLarge) 52.dp else 44.dp
-                        }
-                        
-                        Box(
-                            modifier = Modifier
-                                .size(size)
-                                .clip(CircleShape)
-                                .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
-                                .onFocusChanged { 
-                                    isFocused = it.isFocused 
-                                    if (it.isFocused) lastInteraction = System.currentTimeMillis()
-                                }
-                                .background(if (isFocused) Color.White.copy(alpha = 0.2f) else Color.Transparent)
-                                .border(if (isFocused) 2.dp else 0.dp, Color.White, CircleShape)
-                                .clickable { onClick() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(if (isTVLayout) (if (isLarge) 32.dp else 24.dp) else (if (isLarge) 32.dp else 24.dp))
-                            )
+                    val touch = { lastInteraction = System.currentTimeMillis() }
+                    PlayerRoundButton(
+                        if (isLive) Icons.Default.KeyboardArrowUp else Icons.Default.SkipPrevious,
+                        stringResource(R.string.player_previous), size = 48.dp, onTouch = touch
+                    ) { touch(); viewModel.playPreviousEpisode() }
+                    if (!isLive) {
+                        PlayerRoundButton(Icons.Default.Replay10, stringResource(R.string.player_rewind), size = 52.dp, onTouch = touch) {
+                            touch(); player.seekTo((player.currentPosition - 10000).coerceAtLeast(0))
                         }
                     }
-
-                    // 1. Anterior (Grande)
-                    ControlButton(
-                        icon = if (channel.type == ContentType.LIVE) Icons.Default.KeyboardArrowUp else Icons.Default.SkipPrevious,
-                        isLarge = true,
-                        onClick = { lastInteraction = System.currentTimeMillis(); viewModel.playPreviousEpisode() }
-                    )
-                    
-                    if (channel.type != ContentType.LIVE) {
-                        // 2. Retroceder 10s
-                        ControlButton(
-                            icon = Icons.Default.Replay10,
-                            onClick = { lastInteraction = System.currentTimeMillis(); player.seekTo(player.currentPosition - 10000) }
-                        )
+                    PlayPauseButton(
+                        isPlaying = isPlaying,
+                        isBuffering = isBuffering && playbackError == null,
+                        size = if (isCompactHeight) 64.dp else 76.dp,
+                        focusRequester = playPauseFocusRequester,
+                        onFocus = touch
+                    ) { touch(); if (player.isPlaying) player.pause() else player.play() }
+                    if (!isLive) {
+                        PlayerRoundButton(Icons.Default.Forward10, stringResource(R.string.player_forward), size = 52.dp, onTouch = touch) {
+                            touch(); player.seekTo(player.currentPosition + 10000)
+                        }
                     }
-                    
-                    // 3. Play / Pause (Central - Maior de todos)
-                    var isPlayPauseFocused by remember { mutableStateOf(false) }
-                    Surface(
-                        onClick = { lastInteraction = System.currentTimeMillis(); if (player.isPlaying) player.pause() else player.play() }, 
-                        modifier = Modifier
-                            .size(72.dp)
-                            .focusRequester(playPauseFocusRequester)
-                            .onFocusChanged { 
-                                isPlayPauseFocused = it.isFocused 
-                                if (it.isFocused) lastInteraction = System.currentTimeMillis()
-                            }, 
-                        shape = CircleShape, 
-                        color = if (isPlayPauseFocused) Color.White else MaterialTheme.colorScheme.primary,
-                        tonalElevation = 8.dp,
-                        border = if (isPlayPauseFocused) BorderStroke(4.dp, MaterialTheme.colorScheme.primary) else null
-                    ) { 
-                        Box(contentAlignment = Alignment.Center) { 
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, 
-                                contentDescription = null, 
-                                tint = Color.Black, 
-                                modifier = Modifier.size(42.dp)
-                            ) 
-                        } 
-                    }
-                    
-                    if (channel.type != ContentType.LIVE) {
-                        // 4. Avançar 10s
-                        ControlButton(
-                            icon = Icons.Default.Forward10,
-                            onClick = { lastInteraction = System.currentTimeMillis(); player.seekTo(player.currentPosition + 10000) }
-                        )
-                    }
-                    
-                    // 5. Próximo (Grande - Idêntico ao Anterior)
-                    ControlButton(
-                        icon = if (channel.type == ContentType.LIVE) Icons.Default.KeyboardArrowDown else Icons.Default.SkipNext,
-                        isLarge = true,
-                        onClick = { lastInteraction = System.currentTimeMillis(); viewModel.playNextEpisode() }
-                    )
+                    PlayerRoundButton(
+                        if (isLive) Icons.Default.KeyboardArrowDown else Icons.Default.SkipNext,
+                        stringResource(R.string.player_next), size = 48.dp, onTouch = touch
+                    ) { touch(); viewModel.playNextEpisode() }
                 }
 
-                // Bottom Panel
+                // Base: progresso e funções
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
                         .navigationBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 8.dp else 16.dp)
+                        .padding(horizontal = layout.edgeEnd(24.dp))
+                        .padding(bottom = layout.edgeVertical(if (isCompactHeight) 8.dp else 18.dp))
                 ) {
-                    // Progress Bar
-                    if (channel.type != ContentType.LIVE) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(formatTime(currentTime), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            
-                            var isProgressFocused by remember { mutableStateOf(false) }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(32.dp)
-                                    .focusRequester(progressFocusRequester)
-                                    .onFocusChanged { 
-                                        isProgressFocused = it.isFocused 
-                                        if (it.isFocused) lastInteraction = System.currentTimeMillis()
-                                    }
-                                    .focusable()
-                                    .onKeyEvent { keyEvent ->
-                                        if (keyEvent.type == KeyEventType.KeyDown) {
-                                            when (keyEvent.key) {
-                                                Key.DirectionLeft -> {
-                                                    player.seekTo((player.currentPosition - 10000).coerceAtLeast(0))
-                                                    lastInteraction = System.currentTimeMillis()
-                                                    true
-                                                }
-                                                Key.DirectionRight -> {
-                                                    player.seekTo((player.currentPosition + 10000).coerceAtMost(player.duration))
-                                                    lastInteraction = System.currentTimeMillis()
-                                                    true
-                                                }
-                                                else -> false
-                                            }
-                                        } else false
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val progress = if (duration > 0) currentTime.toFloat() / duration else 0f
-                                
-                                // Trilho de Foco (Apenas visível na TV quando focado)
-                                if (isProgressFocused) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(8.dp)
-                                            .background(Color.White.copy(0.1f), CircleShape)
-                                            .border(1.dp, Color.White.copy(0.3f), CircleShape)
-                                    )
+                    if (!isLive) {
+                        var isProgressFocused by remember { mutableStateOf(false) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(28.dp)
+                                .focusRequester(progressFocusRequester)
+                                .onFocusChanged {
+                                    isProgressFocused = it.isFocused
+                                    if (it.isFocused) lastInteraction = System.currentTimeMillis()
                                 }
-
-                                LinearProgressIndicator(
-                                    progress = { progress }, 
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(if (isProgressFocused) 4.dp else 3.dp)
-                                        .clip(CircleShape), 
-                                    color = if (isProgressFocused) Color.White else MaterialTheme.colorScheme.primary, 
-                                    trackColor = Color.White.copy(0.2f)
-                                )
-                                
-                                // Slider invisível para suporte a touch (mantendo compatibilidade)
-                                Slider(
-                                    value = progress, 
-                                    onValueChange = { 
-                                        lastInteraction = System.currentTimeMillis()
-                                        player.seekTo((it * duration).toLong()) 
-                                    }, 
-                                    modifier = Modifier.fillMaxWidth().alpha(0f), 
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.Transparent, 
-                                        activeTrackColor = Color.Transparent, 
-                                        inactiveTrackColor = Color.Transparent
-                                    )
-                                )
-                                
-                                // Indicador de Foco (Ponto de busca)
-                                if (isProgressFocused) {
+                                .focusable()
+                                .onKeyEvent { keyEvent ->
+                                    if (keyEvent.type == KeyEventType.KeyDown) {
+                                        when (keyEvent.key) {
+                                            Key.DirectionLeft -> { player.seekTo((player.currentPosition - 10000).coerceAtLeast(0)); currentTime = player.currentPosition; lastInteraction = System.currentTimeMillis(); true }
+                                            Key.DirectionRight -> { player.seekTo((player.currentPosition + 10000).coerceAtMost(player.duration)); currentTime = player.currentPosition; lastInteraction = System.currentTimeMillis(); true }
+                                            else -> false
+                                        }
+                                    } else false
+                                },
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            val trackHeight = if (isProgressFocused) 6.dp else 4.dp
+                            Box(Modifier.fillMaxWidth().height(trackHeight).clip(CircleShape).background(Color.White.copy(alpha = 0.25f))) {
+                                Box(Modifier.fillMaxWidth(progressFraction).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                            }
+                            // Bolinha de posição (sempre no toque; na TV só com foco)
+                            if (!layout.isTv || isProgressFocused) {
+                                Box(Modifier.fillMaxWidth(progressFraction)) {
                                     Box(
-                                        modifier = Modifier
-                                            .align(Alignment.CenterStart)
-                                            .fillMaxWidth(progress)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.CenterEnd)
-                                                .size(12.dp)
-                                                .background(Color.White, CircleShape)
-                                                .shadow(4.dp, CircleShape)
-                                        )
-                                    }
+                                        Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .offset(x = 7.dp)
+                                            .size(if (isProgressFocused) 16.dp else 14.dp)
+                                            .shadow(4.dp, CircleShape)
+                                            .background(Color.White, CircleShape)
+                                    )
                                 }
                             }
-                            val totalDuration = if (duration > 0) formatTime(duration) else "--:--"
-                            Text(totalDuration, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            // Slider invisível por cima: arrastar com o dedo
+                            Slider(
+                                value = progressFraction,
+                                onValueChange = {
+                                    lastInteraction = System.currentTimeMillis()
+                                    currentTime = (it * duration).toLong()
+                                    player.seekTo((it * duration).toLong())
+                                },
+                                modifier = Modifier.fillMaxWidth().alpha(0f)
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                            Text(formatTime(currentTime), style = MaterialTheme.typography.labelMedium, color = Color.White)
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                if (duration > 0) "-" + formatTime((duration - currentTime).coerceAtLeast(0)) else "--:--",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.7f)
+                            )
                         }
                     } else {
-                        val progress = remember(currentProgram) { 
-                            val now = System.currentTimeMillis()
-                            if (currentProgram != null && currentProgram!!.stopTimestamp > currentProgram!!.startTimestamp) 
-                                (now - currentProgram!!.startTimestamp).toFloat() / (currentProgram!!.stopTimestamp - currentProgram!!.startTimestamp) 
-                            else 1f 
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(LiveRedDot).padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White))
+                                Text(stringResource(R.string.live_badge), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            }
+                            val p = currentProgram
+                            if (p != null) {
+                                Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f))) {
+                                    Box(Modifier.fillMaxWidth(programProgress(p)).fillMaxHeight().background(Color.White))
+                                }
+                                Text(programTimeRange(p), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f))
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
-                        LinearProgressIndicator(
-                            progress = { progress.coerceIn(0f, 1f) }, 
-                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape), 
-                            color = StpRed, 
-                            trackColor = Color.White.copy(0.2f)
-                        )
                     }
 
-                    Spacer(modifier = Modifier.height(if (isCompactHeight) 8.dp else 16.dp))
+                    Spacer(Modifier.height(if (isCompactHeight) 8.dp else 14.dp))
 
-                    // Secondary Functions
+                    // Funções em pílulas
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = if (isTVLayout) 80.dp else 12.dp), 
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, if (layout.isTv) Alignment.CenterHorizontally else Alignment.Start)
                     ) {
-                        PlayerFunctionButton("ÁUDIO", Icons.Default.AudioFile, modifier = Modifier.weight(1f)) { trackTypeToSelect = androidx.media3.common.C.TRACK_TYPE_AUDIO; showTrackDialog = true }
-                        
+                        PlayerFunctionButton(stringResource(R.string.player_audio), Icons.Default.Audiotrack) { trackTypeToSelect = androidx.media3.common.C.TRACK_TYPE_AUDIO; showTrackDialog = true }
                         val isSubDisabled = player.trackSelectionParameters.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_TEXT)
+                        PlayerFunctionButton(stringResource(R.string.player_subtitles), if (isSubDisabled) Icons.Default.SubtitlesOff else Icons.Default.Subtitles, active = !isSubDisabled) {
+                            trackTypeToSelect = androidx.media3.common.C.TRACK_TYPE_TEXT; showTrackDialog = true
+                        }
+                        if (!isLive) {
+                            PlayerFunctionButton(stringResource(R.string.player_speed, playbackSpeed.toString().removeSuffix(".0").replace('.', ',')), Icons.Default.Speed, active = playbackSpeed != 1.0f) {
+                                playbackSpeed = when (playbackSpeed) { 1.0f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2.0f; else -> 1.0f }
+                            }
+                        }
+                        PlayerFunctionButton(stringResource(R.string.player_quality), Icons.Default.HighQuality) {
+                            trackTypeToSelect = androidx.media3.common.C.TRACK_TYPE_VIDEO; showTrackDialog = true
+                        }
                         PlayerFunctionButton(
-                            "LEGENDA", 
-                            Icons.Default.Subtitles, 
-                            color = if (isSubDisabled) Color.White.copy(0.4f) else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f)
-                        ) { trackTypeToSelect = androidx.media3.common.C.TRACK_TYPE_TEXT; showTrackDialog = true }
-                        
-                        PlayerFunctionButton("QUALIDADE", Icons.Default.SettingsInputComponent, modifier = Modifier.weight(1f)) { 
-                            trackTypeToSelect = androidx.media3.common.C.TRACK_TYPE_VIDEO
-                            showTrackDialog = true 
-                        }
-
-                        PlayerFunctionButton("${playbackSpeed}X", Icons.Default.Speed, color = if (playbackSpeed > 1.0f) MaterialTheme.colorScheme.primary else Color.White, modifier = Modifier.weight(1f)) { 
-                            playbackSpeed = when(playbackSpeed) { 1.0f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2.0f; else -> 1.0f }
-                        }
-                        
-                        PlayerFunctionButton(if (channel.type == ContentType.SERIES) "EPISÓDIOS" else "LISTA", Icons.AutoMirrored.Filled.List, modifier = Modifier.weight(1f)) { showQuickMenu = !showQuickMenu }
+                            stringResource(if (channel.type == ContentType.SERIES) R.string.player_episodes else R.string.player_channels),
+                            Icons.AutoMirrored.Filled.List,
+                            active = showQuickMenu
+                        ) { showQuickMenu = !showQuickMenu }
                     }
                 }
             }
         }
 
-        // Quick Channel Menu (Side Drawer)
+        // Lista lateral (canais ou episódios)
         AnimatedVisibility(
             visible = showQuickMenu && !isInPipMode,
-            enter = slideInHorizontally(initialOffsetX = { it }),
-            exit = slideOutHorizontally(targetOffsetX = { it }),
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
-            Surface(
-                modifier = Modifier.fillMaxHeight().width(if (isCompactHeight) 240.dp else 280.dp),
-                color = Color.Black.copy(alpha = 0.9f),
-                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.2f))
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(if (isCompactHeight) 280.dp else 340.dp)
+                    .background(LiveInk.copy(alpha = 0.94f))
+                    .padding(end = layout.safeHorizontal.coerceAtMost(24.dp))
+                    .statusBarsPadding()
+                    .padding(top = layout.edgeVertical(12.dp))
             ) {
-                Column {
-                    Text(
-                        text = if (channel.type == ContentType.SERIES) "Episódios" else (channel.group ?: "Canais"),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Black,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(displayList) { item ->
-                            val isSelected = item.streamId == channel.streamId
-                            var isItemFocused by remember { mutableStateOf(false) }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onFocusChanged { isItemFocused = it.isFocused }
-                                    .clickable { 
-                                        viewModel.selectChannel(item) 
-                                        showQuickMenu = false
-                                    }
-                                    .background(if (isItemFocused) Color.White.copy(0.2f) else if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else Color.Transparent)
-                                    .border(if (isItemFocused) 1.dp else 0.dp, Color.White)
-                                    .padding(horizontal = 16.dp, vertical = if (isCompactHeight) 8.dp else 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AsyncImage(
-                                    model = item.logo,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(if (isCompactHeight) 28.dp else 32.dp).clip(RoundedCornerShape(4.dp)),
-                                    contentScale = ContentScale.Crop,
-                                    error = painterResource(id = com.stpplay.android.R.drawable.logo)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = item.name,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White,
-                                    fontSize = if (isCompactHeight) 12.sp else 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.05f))
+                Text(
+                    text = if (channel.type == ContentType.SERIES) stringResource(R.string.player_episodes) else (channel.group ?: stringResource(R.string.player_channels)),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(displayList, key = { it.streamId ?: it.url }) { item ->
+                        val isCurrent = item.streamId == channel.streamId
+                        var focused by remember { mutableStateOf(false) }
+                        val bg by animateColorAsState(if (focused) Color.White else if (isCurrent) LiveSurfaceHigh else Color.Transparent, label = "qmBg")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(bg)
+                                .onFocusChanged { focused = it.isFocused }
+                                .clickable {
+                                    viewModel.selectChannel(item)
+                                    showQuickMenu = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = if (isCompactHeight) 6.dp else 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ChannelLogoTile(item.logo, Modifier.size(width = 52.dp, height = 38.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isCurrent || focused) FontWeight.Bold else FontWeight.Medium,
+                                color = if (focused) LiveInk else Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isCurrent && !focused) Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
                         }
                     }
                 }
             }
         }
 
-        if (showResumeDialog) AlertDialog(onDismissRequest = { showResumeDialog = false }, title = { Text("Continuar assistindo?") }, text = { Text("Deseja retomar de onde você parou?") }, confirmButton = { Button(onClick = { player.seekTo(savedPosition); showResumeDialog = false }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)) { Text("Sim", color = Color.Black) } }, dismissButton = { TextButton(onClick = { showResumeDialog = false }) { Text("Não", color = Color.White) } }, containerColor = StpSurface, titleContentColor = Color.White,textContentColor = StpOnSurfaceVariant)
-        if (showExitDialog) AlertDialog(onDismissRequest = { showExitDialog = false }, title = { Text("Interromper?") }, text = { Text("Deseja parar a reprodução agora?") }, confirmButton = { Button(onClick = { onBack() }, colors = ButtonDefaults.buttonColors(containerColor = StpRed)) { Text("Sim") } }, dismissButton = { TextButton(onClick = { showExitDialog = false }) { Text("Não", color = Color.White) } }, containerColor = StpSurface, titleContentColor = Color.White, textContentColor = StpOnSurfaceVariant)
+        if (showResumeDialog) {
+            PlayerDialog(
+                title = stringResource(R.string.player_resume_title),
+                text = stringResource(R.string.player_resume_text, formatTime(savedPosition)),
+                confirm = stringResource(R.string.player_resume_yes),
+                dismiss = stringResource(R.string.player_resume_no),
+                onConfirm = { player.seekTo(savedPosition); showResumeDialog = false },
+                onDismiss = { showResumeDialog = false }
+            )
+        }
+        if (showExitDialog) {
+            PlayerDialog(
+                title = stringResource(R.string.player_exit_title),
+                text = stringResource(R.string.player_exit_text),
+                confirm = stringResource(R.string.player_exit_yes),
+                dismiss = stringResource(R.string.player_cancel),
+                onConfirm = { onBack() },
+                onDismiss = { showExitDialog = false },
+                focusConfirm = false // Parar exige escolha consciente
+            )
+        }
         if (showTrackDialog) TrackSelectionDialog(player = player, trackType = trackTypeToSelect, onDismiss = { showTrackDialog = false })
 
-        // ERROR OVERLAY
+        // ERRO
         AnimatedVisibility(
             visible = playbackError != null && !isInPipMode,
             enter = fadeIn(),
@@ -1081,60 +1084,34 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.9f))
-                    .padding(32.dp),
+                modifier = Modifier.fillMaxSize().background(LiveInk.copy(alpha = 0.92f)).padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        Icons.Default.ErrorOutline, 
-                        null, 
-                        tint = StpRed, 
-                        modifier = Modifier.size(80.dp)
-                    )
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Text(
-                        text = "ERRO DE REPRODUÇÃO",
-                        color = Color.White, 
-                        fontWeight = FontWeight.Black, 
-                        fontSize = 20.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = playbackError ?: "Erro desconhecido", 
-                        color = StpOnSurfaceVariant, 
-                        textAlign = TextAlign.Center,
-                        fontSize = 14.sp
-                    )
-                    Spacer(modifier = Modifier.height(32.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Button(
-                            onClick = { 
-                                playbackError = null
-                                player.prepare()
-                                player.play()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("TENTAR NOVAMENTE", color = Color.Black, fontWeight = FontWeight.Bold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 460.dp)) {
+                    Icon(Icons.Default.ErrorOutline, null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(56.dp))
+                    Spacer(Modifier.height(20.dp))
+                    Text(stringResource(R.string.playback_error), style = MaterialTheme.typography.headlineSmall, color = Color.White, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    Text(playbackError ?: "", style = MaterialTheme.typography.bodyLarge, color = LiveMuted, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(28.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HeroButton(text = stringResource(R.string.try_again), icon = Icons.Default.Refresh, primary = true, isTv = layout.isTv) {
+                            playbackError = null
+                            player.prepare()
+                            player.play()
                         }
-                        TextButton(onClick = onBack) {
-                            Text("VOLTAR", color = Color.White)
-                        }
+                        HeroButton(text = stringResource(R.string.back_label), icon = Icons.AutoMirrored.Filled.ArrowBack, primary = false, isTv = layout.isTv, onClick = onBack)
                     }
                 }
             }
         }
 
-        // BINGE-WATCH OVERLAY
+        // A SEGUIR (séries e filmes, nos últimos 20s)
         AnimatedVisibility(
             visible = showBingeOverlay && !showControls && !isInPipMode,
             enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
             exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(32.dp)
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = layout.edgeEnd(32.dp), bottom = layout.edgeVertical(32.dp))
         ) {
             BingeNextOverlay(
                 onPlayNext = {
@@ -1147,89 +1124,140 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
     }
 }
 
+/** Botão redondo translúcido do player. Foco (TV): fundo branco, ícone escuro, leve ampliação. */
 @Composable
-fun BingeNextOverlay(onPlayNext: () -> Unit, onCancel: () -> Unit) {
-    var isPlayFocused by remember { mutableStateOf(false) }
-    
-    Surface(
-        color = Color.Black.copy(alpha = 0.8f),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, Color.White.copy(0.2f)),
-        modifier = Modifier.width(300.dp)
+private fun PlayerRoundButton(
+    icon: ImageVector,
+    label: String,
+    size: androidx.compose.ui.unit.Dp = 44.dp,
+    onTouch: () -> Unit = {},
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.1f else 1f, label = "prbScale")
+    Box(
+        modifier = Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .size(size)
+            .clip(CircleShape)
+            .background(if (focused) Color.White else Color.Black.copy(alpha = 0.35f))
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onTouch() }
+            .clickable(onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("PRÓXIMO CONTEÚDO", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Black)
-            Spacer(modifier = Modifier.height(8.dp))
-            Text("O próximo vídeo começará em instantes.", color = Color.White, fontSize = 14.sp)
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = onPlayNext,
-                    modifier = Modifier.weight(1f).onFocusChanged { isPlayFocused = it.isFocused },
-                    colors = ButtonDefaults.buttonColors(containerColor = if (isPlayFocused) Color.White else MaterialTheme.colorScheme.primary),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text("ASSISTIR AGORA", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-                IconButton(onClick = onCancel) {
-                    Icon(Icons.Default.Close, null, tint = Color.White)
-                }
+        Icon(icon, contentDescription = label, tint = if (focused) LiveInk else Color.White, modifier = Modifier.size(size * 0.55f))
+    }
+}
+
+/** Play/pause central: círculo branco com ícone escuro. Foco (TV): anel branco afastado. */
+@Composable
+private fun PlayPauseButton(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    size: androidx.compose.ui.unit.Dp,
+    focusRequester: FocusRequester,
+    onFocus: () -> Unit,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "ppScale")
+    val label = stringResource(if (isPlaying) R.string.player_pause else R.string.player_play)
+    Box(
+        modifier = Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .border(3.dp, if (focused) Color.White else Color.Transparent, CircleShape)
+            .padding(5.dp)
+            .size(size)
+            .clip(CircleShape)
+            .background(Color.White)
+            .focusRequester(focusRequester)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
+            .clickable(onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isBuffering) {
+            CircularProgressIndicator(color = LiveInk, strokeWidth = 3.dp, modifier = Modifier.size(size * 0.45f))
+        } else {
+            Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = label, tint = LiveInk, modifier = Modifier.size(size * 0.55f))
+        }
+    }
+}
+
+/** Diálogo simples do player, no visual do app. */
+@Composable
+private fun PlayerDialog(title: String, text: String, confirm: String, dismiss: String, onConfirm: () -> Unit, onDismiss: () -> Unit, focusConfirm: Boolean = true) {
+    val isTv = adaptiveLayout().isTv
+    val confirmFocus = remember { FocusRequester() }
+    val dismissFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(150); try { (if (focusConfirm) confirmFocus else dismissFocus).requestFocus() } catch (_: Exception) {} }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(LiveSurface)
+                .padding(24.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+            Spacer(Modifier.height(8.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+            Spacer(Modifier.height(22.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
+                HeroButton(text = dismiss, icon = Icons.Default.Close, primary = false, isTv = isTv, modifier = Modifier.focusRequester(dismissFocus), onClick = onDismiss)
+                HeroButton(text = confirm, icon = Icons.Default.Check, primary = true, isTv = isTv, modifier = Modifier.focusRequester(confirmFocus), onClick = onConfirm)
             }
         }
     }
 }
 
 @Composable
+fun BingeNextOverlay(onPlayNext: () -> Unit, onCancel: () -> Unit) {
+    val isTv = adaptiveLayout().isTv
+    Column(
+        modifier = Modifier
+            .width(320.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(LiveInk.copy(alpha = 0.9f))
+            .padding(18.dp)
+    ) {
+        Text(stringResource(R.string.player_up_next).uppercase(), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+        Spacer(Modifier.height(6.dp))
+        Text(stringResource(R.string.player_up_next_text), style = MaterialTheme.typography.bodyMedium, color = Color.White)
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            HeroButton(text = stringResource(R.string.watch_now), icon = Icons.Default.PlayArrow, primary = true, isTv = isTv, onClick = onPlayNext)
+            PlayerRoundButton(Icons.Default.Close, stringResource(R.string.player_close), onClick = onCancel)
+        }
+    }
+}
+
+/** Função do player em pílula (Áudio, Legendas...). Ativa: ícone dourado. Foco: branco. */
+@Composable
 fun PlayerFunctionButton(
     label: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
-    color: Color = Color.White,
+    active: Boolean = false,
     onClick: () -> Unit
 ) {
-    val configuration = LocalConfiguration.current
-    val isTV = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || configuration.screenWidthDp > 720
-    
+    val layout = adaptiveLayout()
     var isFocused by remember { mutableStateOf(false) }
-    
-    // Design ultra-compacto para TV e Modo Paisagem
-    val containerHeight = if (isTV) 34.dp else 44.dp
-    val iconSize = if (isTV) 14.dp else 18.dp
-    val fontSize = if (isTV) 8.sp else 10.sp
-    val spacerHeight = if (isTV) 1.dp else 2.dp
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    val height = when { layout.isTv -> 46.dp; layout.isCompactHeight -> 36.dp; else -> 40.dp }
+    val bg by animateColorAsState(if (isFocused) Color.White else Color.White.copy(alpha = 0.14f), label = "pfbBg")
+    val fg = if (isFocused) LiveInk else Color.White
+    Row(
         modifier = modifier
-            .height(containerHeight)
-            .clip(RoundedCornerShape(8.dp))
+            .height(height)
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
             .onFocusChanged { isFocused = it.isFocused }
-            .background(if (isFocused) Color.White.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.05f))
-            .border(
-                width = if (isFocused) 1.5.dp else 0.5.dp,
-                color = if (isFocused) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.15f),
-                shape = RoundedCornerShape(8.dp)
-            )
-            .clickable { onClick() }
-            .padding(horizontal = 4.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (layout.isTv) 18.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(
-            imageVector = icon, 
-            contentDescription = null, 
-            tint = if (isFocused) MaterialTheme.colorScheme.primary else color, 
-            modifier = Modifier.size(iconSize)
-        )
-        Spacer(modifier = Modifier.height(spacerHeight))
-        Text(
-            text = label, 
-            color = if (isFocused) MaterialTheme.colorScheme.primary else color, 
-            fontSize = fontSize, 
-            fontWeight = FontWeight.Black,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
+        Icon(icon, contentDescription = null, tint = if (active && !isFocused) MaterialTheme.colorScheme.primary else fg, modifier = Modifier.size(if (layout.isTv) 20.dp else 18.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, fontSize = if (layout.isTv) 15.sp else 13.sp, color = fg, maxLines = 1)
     }
 }
 
@@ -1238,105 +1266,93 @@ fun PlayerFunctionButton(
 fun TrackSelectionDialog(player: Player, trackType: Int, onDismiss: () -> Unit) {
     val tracks = player.currentTracks
     val groups = tracks.groups.filter { it.type == trackType }
-    
-    val title = when(trackType) {
-        androidx.media3.common.C.TRACK_TYPE_TEXT -> "Legendas"
-        androidx.media3.common.C.TRACK_TYPE_AUDIO -> "Idioma do Áudio"
-        androidx.media3.common.C.TRACK_TYPE_VIDEO -> "Qualidade do Vídeo"
-        else -> "Seleção de Trilhas"
-    }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, color = Color.White, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                // Opção "Desativar" ou "Automático"
-                val isAutoSelected = player.trackSelectionParameters.disabledTrackTypes.contains(trackType) || 
-                                    (trackType == androidx.media3.common.C.TRACK_TYPE_VIDEO && !player.trackSelectionParameters.overrides.containsKey(groups.firstOrNull()?.mediaTrackGroup))
-                
-                var isAutoFocused by remember { mutableStateOf(false) }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { isAutoFocused = it.isFocused }
-                        .background(if (isAutoFocused) Color.White.copy(0.1f) else Color.Transparent)
-                        .clickable {
-                            if (trackType == androidx.media3.common.C.TRACK_TYPE_VIDEO) {
-                                // Para vídeo, "Automático" significa remover overrides
-                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                    .clearOverridesOfType(trackType)
-                                    .setTrackTypeDisabled(trackType, false)
-                                    .build()
-                            } else {
-                                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                    .setTrackTypeDisabled(trackType, true)
-                                    .build()
-                            }
-                            onDismiss()
-                        }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+    val title = stringResource(
+        when (trackType) {
+            androidx.media3.common.C.TRACK_TYPE_TEXT -> R.string.player_track_subtitles
+            androidx.media3.common.C.TRACK_TYPE_AUDIO -> R.string.player_track_audio
+            else -> R.string.player_track_quality
+        }
+    )
+    val isVideo = trackType == androidx.media3.common.C.TRACK_TYPE_VIDEO
+    val isAutoSelected = player.trackSelectionParameters.disabledTrackTypes.contains(trackType) ||
+        (isVideo && !player.trackSelectionParameters.overrides.containsKey(groups.firstOrNull()?.mediaTrackGroup))
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .heightIn(max = 520.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(LiveSurface)
+                .padding(vertical = 20.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White, modifier = Modifier.padding(horizontal = 24.dp))
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
+                TrackOption(
+                    label = stringResource(if (isVideo) R.string.player_track_auto else R.string.player_track_off),
+                    selected = isAutoSelected
                 ) {
-                    RadioButton(
-                        selected = isAutoSelected,
-                        onClick = null,
-                        colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        if (trackType == androidx.media3.common.C.TRACK_TYPE_VIDEO) "Automático (Recomendado)" else "Desativar",
-                        color = Color.White
-                    )
+                    player.trackSelectionParameters = if (isVideo) {
+                        player.trackSelectionParameters.buildUpon().clearOverridesOfType(trackType).setTrackTypeDisabled(trackType, false).build()
+                    } else {
+                        player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(trackType, true).build()
+                    }
+                    onDismiss()
                 }
-
                 groups.forEach { group ->
                     for (i in 0 until group.length) {
-                        val isSelected = group.isTrackSelected(i)
                         val format = group.getTrackFormat(i)
-                        
-                        val label = when(trackType) {
-                            androidx.media3.common.C.TRACK_TYPE_VIDEO -> {
-                                val res = if (format.width > 0 && format.height > 0) "${format.height}p" else ""
-                                val bitrate = if (format.bitrate > 0) " (${format.bitrate / 1000} kbps)" else ""
-                                if (res.isEmpty()) "Qualidade ${i + 1}$bitrate" else "$res$bitrate"
-                            }
-                            else -> format.label ?: format.language ?: "Trilha ${i + 1}"
-                        }
-
-                        var isItemFocused by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onFocusChanged { isItemFocused = it.isFocused }
-                                .background(if (isItemFocused) Color.White.copy(0.1f) else Color.Transparent)
-                                .clickable {
-                                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                                        .setTrackTypeDisabled(trackType, false)
-                                        .setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, i))
-                                        .build()
-                                    onDismiss()
+                        val label = if (isVideo) {
+                            val res = if (format.width > 0 && format.height > 0) "${format.height}p" else ""
+                            val bitrate = if (format.bitrate > 0) "  ·  ${format.bitrate / 1000} kbps" else ""
+                            if (res.isEmpty()) stringResource(R.string.player_quality_n, i + 1) + bitrate else res + bitrate
+                        } else {
+                            format.label
+                                ?: format.language?.let { code ->
+                                    java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.getDefault())
+                                        .replaceFirstChar { c -> c.titlecase() }.ifBlank { code }
                                 }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                ?: stringResource(R.string.player_track_n, i + 1)
+                        }
+                        TrackOption(
+                            label = label,
+                            selected = group.isTrackSelected(i) && !player.trackSelectionParameters.disabledTrackTypes.contains(trackType) && !(isVideo && isAutoSelected)
                         ) {
-                            RadioButton(
-                                selected = isSelected && !player.trackSelectionParameters.disabledTrackTypes.contains(trackType),
-                                onClick = null,
-                                colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(label.uppercase(), color = Color.White)
+                            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(trackType, false)
+                                .setOverrideForType(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, i))
+                                .build()
+                            onDismiss()
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("FECHAR", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
+                HeroButton(text = stringResource(R.string.player_close), icon = Icons.Default.Close, primary = false, isTv = adaptiveLayout().isTv, onClick = onDismiss)
             }
-        },
-        containerColor = StpSurface
-    )
+        }
+    }
+}
+
+@Composable
+private fun TrackOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(if (focused) Color.White else Color.Transparent, label = "trackBg")
+    val fg = if (focused) LiveInk else Color.White
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = fg, modifier = Modifier.weight(1f))
+        if (selected) Icon(Icons.Default.Check, null, tint = if (focused) LiveInk else MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+    }
 }

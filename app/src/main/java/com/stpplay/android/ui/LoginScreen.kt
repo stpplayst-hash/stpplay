@@ -2,240 +2,479 @@ package com.stpplay.android.ui
 
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Input
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.stpplay.android.R
-import com.stpplay.android.ui.theme.*
 
+/** Fundo comum do splash e do login: imagem da marca escurecida para o texto ler bem. */
 @Composable
-fun SplashScreen() {
+private fun LoginBackdrop(strong: Boolean) {
+    AsyncImage(
+        model = coil.request.ImageRequest.Builder(LocalContext.current)
+            .data(R.drawable.fundo_login)
+            .crossfade(true)
+            .build(),
+        contentDescription = null,
+        modifier = Modifier.fillMaxSize().blur(radius = 3.dp),
+        contentScale = ContentScale.Crop
+    )
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(StpBackground),
-        contentAlignment = Alignment.Center
-    ) {
-        AsyncImage(
-            model = coil.request.ImageRequest.Builder(LocalContext.current)
-                .data(R.drawable.fundo_login)
-                .crossfade(true)
-                .build(),
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize().blur(radius = 2.4.dp),
-            contentScale = ContentScale.Crop,
-            alpha = 0.8f
-        )
-        // Overlay Gradiente para Profundidade
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)),
-                        center = androidx.compose.ui.geometry.Offset.Unspecified,
-                        radius = Float.POSITIVE_INFINITY
-                    )
+            .background(
+                Brush.verticalGradient(
+                    0f to LiveInk.copy(alpha = if (strong) 0.55f else 0.35f),
+                    0.55f to LiveInk.copy(alpha = if (strong) 0.85f else 0.6f),
+                    1f to LiveInk.copy(alpha = 0.97f)
                 )
-        )
-        
+            )
+    )
+}
+
+@Composable
+fun SplashScreen() {
+    Box(modifier = Modifier.fillMaxSize().background(LiveInk), contentAlignment = Alignment.Center) {
+        LoginBackdrop(strong = false)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            AnimatedLogo(size = 150.dp)
-            Spacer(modifier = Modifier.height(24.dp))
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            AnimatedLogo(size = 132.dp)
+            Spacer(Modifier.height(28.dp))
+            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(32.dp))
         }
     }
 }
 
 @Composable
 fun SetupScreen(viewModel: PlayerViewModel, isLoading: Boolean, errorMessage: String?) {
+    val layout = adaptiveLayout()
     val context = LocalContext.current
     val macAddress = remember { getMacAddress(context) }
-    val configuration = LocalConfiguration.current
-    val isWideScreen = configuration.screenWidthDp > 720
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val isTabletOrTV = isWideScreen || isLandscape
-    
-    var loginMode by remember { mutableIntStateOf(0) } // 0: Xtream, 1: M3U
-    val passwordFocusRequester = remember { FocusRequester() }
+    var loginMode by rememberSaveable { mutableIntStateOf(0) } // 0: Xtream, 1: M3U
 
-    Box(modifier = Modifier.fillMaxSize().background(StpBackground)) {
-        AsyncImage(
-            model = coil.request.ImageRequest.Builder(LocalContext.current)
-                .data(R.drawable.fundo_login)
-                .crossfade(true)
-                .build(),
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize().blur(radius = 2.4.dp),
-            contentScale = ContentScale.Crop,
-            alpha = 0.8f
-        )
-        // Overlay Gradiente para Profundidade
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)),
-                        center = androidx.compose.ui.geometry.Offset.Unspecified,
-                        radius = Float.POSITIVE_INFINITY
-                    )
-                )
-        )
+    Box(modifier = Modifier.fillMaxSize().background(LiveInk)) {
+        LoginBackdrop(strong = true)
 
-        if (isTabletOrTV) {
-            // LAYOUT PARA SMART TV E MODO PAISAGEM (Duas Colunas)
+        if (layout.isWideLayout) {
+            // TV / paisagem: marca à esquerda, formulário à direita
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (isWideScreen) 48.dp else 32.dp),
+                    .padding(horizontal = layout.edgeEnd(48.dp), vertical = layout.edgeVertical(24.dp)),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.spacedBy(48.dp)
             ) {
-                // Coluna Esquerda: Branding
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    AnimatedLogo(size = if (isWideScreen) 120.dp else 100.dp)
-                    Spacer(modifier = Modifier.height(24.dp))
-                    
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.welcome_to).uppercase(),
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
-                            letterSpacing = 2.sp
-                        )
-                    }
-                    
+                Column(Modifier.weight(1f)) {
+                    BrandMark(logoSize = if (layout.isCompactHeight) 56.dp else 72.dp)
+                    Spacer(Modifier.height(if (layout.isCompactHeight) 16.dp else 28.dp))
                     Text(
-                        text = stringResource(R.string.tv_premium),
-                        color = Color.White,
-                        fontSize = if (isWideScreen) 44.sp else 36.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = (-1).sp,
-                        lineHeight = if (isWideScreen) 48.sp else 40.sp,
-                        textAlign = TextAlign.Center
+                        stringResource(R.string.login_welcome),
+                        style = if (layout.isCompactHeight) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
+                        color = Color.White
                     )
-                    
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.login_tagline), style = MaterialTheme.typography.bodyLarge, color = LiveMuted)
+                    Spacer(Modifier.height(if (layout.isCompactHeight) 16.dp else 28.dp))
+                    MacAddressPill(macAddress)
+                    Spacer(Modifier.height(12.dp))
                     DisclaimerSection()
-                    
-                    Box(
-                        modifier = Modifier
-                            .padding(vertical = 16.dp)
-                            .width(80.dp)
-                            .height(3.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color.Transparent, MaterialTheme.colorScheme.primary, Color.Transparent)
-                                )
-                            )
-                    )
-                    
-                    Text(
-                        text = stringResource(R.string.mac_address_label, macAddress),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
                 }
-
-                // Coluna Direita: Formulário
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(vertical = 24.dp)
+                        .fillMaxHeight()
                         .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Top
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Spacer(modifier = Modifier.height(48.dp))
-                    LoginFormContainer(
-                        loginMode = loginMode,
-                        onLoginModeChange = { loginMode = it },
-                        viewModel = viewModel,
-                        isLoading = isLoading,
-                        errorMessage = errorMessage,
-                        passwordFocusRequester = passwordFocusRequester,
-                        isWide = true
-                    )
-                    Spacer(modifier = Modifier.height(24.dp))
+                    LoginCard(viewModel, isLoading, errorMessage, loginMode, { loginMode = it }, modifier = Modifier.widthIn(max = 460.dp))
+                    Spacer(Modifier.height(20.dp))
                     ContactSupportSection()
                 }
             }
         } else {
-            // LAYOUT PARA TELEMÓVEL (Retrato - Vertical)
+            // Celular em pé
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(48.dp))
-                AnimatedLogo(size = 100.dp)
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(text = stringResource(R.string.welcome_to), color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp)
-                Text(text = stringResource(R.string.tv_premium), color = MaterialTheme.colorScheme.primary, fontSize = 32.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
-                DisclaimerSection()
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                LoginFormContainer(
-                    loginMode = loginMode,
-                    onLoginModeChange = { loginMode = it },
-                    viewModel = viewModel,
-                    isLoading = isLoading,
-                    errorMessage = errorMessage,
-                    passwordFocusRequester = passwordFocusRequester,
-                    isWide = false
-                )
-
-                Spacer(modifier = Modifier.height(32.dp))
+                Spacer(Modifier.height(40.dp))
+                BrandMark(logoSize = 64.dp)
+                Spacer(Modifier.height(32.dp))
+                Column(Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.login_title), style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                    Spacer(Modifier.height(4.dp))
+                    Text(stringResource(R.string.login_subtitle), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+                }
+                Spacer(Modifier.height(20.dp))
+                LoginForm(viewModel, isLoading, errorMessage, loginMode, { loginMode = it })
+                Spacer(Modifier.height(32.dp))
                 ContactSupportSection()
-                Spacer(modifier = Modifier.height(48.dp))
+                Spacer(Modifier.height(40.dp))
+                Text(stringResource(R.string.mac_address_label, macAddress), style = MaterialTheme.typography.labelMedium, color = LiveMuted)
+                DisclaimerSection()
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+/** Logotipo + nome. */
+@Composable
+private fun BrandMark(logoSize: androidx.compose.ui.unit.Dp) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        AnimatedLogo(size = logoSize)
+        Spacer(Modifier.width(12.dp))
+        Text("STP Play", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = Color.White)
+    }
+}
+
+/** Endereço MAC em destaque na TV: é o que o fornecedor costuma pedir. */
+@Composable
+private fun MacAddressPill(macAddress: String) {
+    Column {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.Dns, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(stringResource(R.string.mac_address_label, macAddress), style = MaterialTheme.typography.titleSmall, color = Color.White)
+        }
+        Text(stringResource(R.string.login_mac_hint), style = MaterialTheme.typography.bodySmall, color = LiveMuted, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+    }
+}
+
+/** Formulário dentro de um cartão escuro (TV / paisagem). */
+@Composable
+private fun LoginCard(
+    viewModel: PlayerViewModel,
+    isLoading: Boolean,
+    errorMessage: String?,
+    loginMode: Int,
+    onLoginModeChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(LiveInk.copy(alpha = 0.82f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
+            .padding(28.dp)
+    ) {
+        Text(stringResource(R.string.login_title), style = MaterialTheme.typography.titleLarge, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        Text(stringResource(R.string.login_subtitle), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+        Spacer(Modifier.height(20.dp))
+        LoginForm(viewModel, isLoading, errorMessage, loginMode, onLoginModeChange)
+    }
+}
+
+/** Seletor Xtream / M3U + campos + erro + botão. */
+@Composable
+private fun LoginForm(
+    viewModel: PlayerViewModel,
+    isLoading: Boolean,
+    errorMessage: String?,
+    loginMode: Int,
+    onLoginModeChange: (Int) -> Unit
+) {
+    var localError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(loginMode) { localError = null }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            LoginModeTab(stringResource(R.string.xtream_api), loginMode == 0, Modifier.weight(1f)) { onLoginModeChange(0) }
+            LoginModeTab(stringResource(R.string.m3u_list), loginMode == 1, Modifier.weight(1f)) { onLoginModeChange(1) }
+        }
+        Spacer(Modifier.height(16.dp))
+
+        val fillFields = stringResource(R.string.login_fill_fields)
+        AnimatedContent(
+            targetState = loginMode,
+            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
+            label = "loginForm"
+        ) { mode ->
+            if (mode == 0) {
+                XtreamLoginForm(isLoading) { user, pass ->
+                    if (user.isBlank() || pass.isBlank()) localError = fillFields
+                    else { localError = null; viewModel.loginXtream(user.trim(), pass) }
+                }
+            } else {
+                M3uLoginForm(isLoading) { name, url ->
+                    if (name.isBlank() || url.isBlank()) localError = fillFields
+                    else { localError = null; viewModel.loginM3u(name.trim(), url.trim()) }
+                }
+            }
+        }
+
+        val shownError = localError ?: errorMessage
+        AnimatedVisibility(visible = shownError != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            Column(Modifier.padding(top = 14.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFFF453A).copy(alpha = 0.14f))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.ErrorOutline, null, tint = Color(0xFFFF6B61), modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(shownError.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                }
+                // Assinatura vencida: permite atualizar o estado depois de renovar
+                val msg = shownError.orEmpty()
+                if (localError == null && (msg.contains("expir", ignoreCase = true) || msg.contains("vencid", ignoreCase = true))) {
+                    TextButton(onClick = { viewModel.refreshSubscriptionStatus() }, enabled = !isLoading, modifier = Modifier.padding(top = 4.dp)) {
+                        Icon(Icons.Default.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.login_renewed), style = MaterialTheme.typography.labelLarge, color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginModeTab(text: String, isSelected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(
+        when {
+            isSelected -> Color.White
+            focused -> Color.White.copy(alpha = 0.18f)
+            else -> Color.Transparent
+        },
+        label = "tabBg"
+    )
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .then(if (focused && isSelected) Modifier.border(2.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(999.dp)) else Modifier)
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge, color = if (isSelected) LiveInk else Color.White.copy(alpha = if (focused) 1f else 0.75f))
+    }
+}
+
+@Composable
+private fun XtreamLoginForm(isLoading: Boolean, onSubmit: (String, String) -> Unit) {
+    var user by rememberSaveable { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    val passwordFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val submit = { focusManager.clearFocus(); onSubmit(user, pass) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LoginTextField(
+            value = user,
+            onValueChange = { user = it },
+            label = stringResource(R.string.username),
+            icon = Icons.Default.Person,
+            enabled = !isLoading,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Text, imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() })
+        )
+        LoginTextField(
+            value = pass,
+            onValueChange = { pass = it },
+            label = stringResource(R.string.password),
+            icon = Icons.Default.Lock,
+            enabled = !isLoading,
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            focusRequester = passwordFocus,
+            trailingIcon = {
+                IconButton(onClick = { showPassword = !showPassword }) {
+                    Icon(
+                        if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = stringResource(if (showPassword) R.string.login_hide_password else R.string.login_show_password),
+                        tint = LiveMuted
+                    )
+                }
+            }
+        )
+        Spacer(Modifier.height(4.dp))
+        LoginButton(stringResource(R.string.login_now), isLoading, onClick = submit)
+    }
+}
+
+@Composable
+private fun M3uLoginForm(isLoading: Boolean, onSubmit: (String, String) -> Unit) {
+    var listName by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
+    val urlFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val submit = { focusManager.clearFocus(); onSubmit(listName, url) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LoginTextField(
+            value = listName,
+            onValueChange = { listName = it },
+            label = stringResource(R.string.login_list_name),
+            icon = Icons.Default.Description,
+            enabled = !isLoading,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { urlFocus.requestFocus() })
+        )
+        LoginTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = stringResource(R.string.list_url),
+            icon = Icons.Default.Link,
+            enabled = !isLoading,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            focusRequester = urlFocus
+        )
+        Spacer(Modifier.height(4.dp))
+        LoginButton(stringResource(R.string.login_now), isLoading, onClick = submit)
+    }
+}
+
+@Composable
+private fun LoginTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean = true,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    trailingIcon: @Composable (() -> Unit)? = null,
+    focusRequester: FocusRequester? = null
+) {
+    var focused by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
+        label = { Text(label) },
+        leadingIcon = { Icon(icon, null, tint = if (focused) Color.White else LiveMuted, modifier = Modifier.size(20.dp)) },
+        trailingIcon = trailingIcon,
+        enabled = enabled,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = LiveSurfaceHigh,
+            unfocusedContainerColor = LiveSurface.copy(alpha = 0.9f),
+            disabledContainerColor = LiveSurface.copy(alpha = 0.6f),
+            focusedBorderColor = Color.White,
+            unfocusedBorderColor = Color.Transparent,
+            disabledBorderColor = Color.Transparent,
+            focusedTextColor = Color.White,
+            unfocusedTextColor = Color.White,
+            disabledTextColor = Color.White.copy(alpha = 0.5f),
+            focusedLabelColor = Color.White,
+            unfocusedLabelColor = LiveMuted,
+            disabledLabelColor = LiveMuted,
+            cursorColor = MaterialTheme.colorScheme.primary
+        )
+    )
+}
+
+/** Botão principal: branco com texto escuro; foco (TV) com anel branco afastado. */
+@Composable
+private fun LoginButton(text: String, isLoading: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(18.dp))
+            .padding(4.dp)
+            .height(52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(enabled = !isLoading, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), color = LiveInk, strokeWidth = 2.5.dp)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text, style = MaterialTheme.typography.labelLarge, color = LiveInk)
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.AutoMirrored.Filled.Login, null, tint = LiveInk, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -244,438 +483,32 @@ fun SetupScreen(viewModel: PlayerViewModel, isLoading: Boolean, errorMessage: St
 @Composable
 fun DisclaimerSection() {
     var showDialog by remember { mutableStateOf(false) }
-
     Text(
         text = stringResource(R.string.disclaimer_link),
-        color = Color.White.copy(alpha = 0.3f),
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
+        style = MaterialTheme.typography.labelMedium,
+        color = LiveMuted,
         modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
             .clickable { showDialog = true }
-            .padding(8.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
     )
-
     if (showDialog) {
-        AlertDialog(
-            onDismissRequest = { showDialog = false },
-            title = { 
-                Text(
-                    text = stringResource(R.string.disclaimer_title),
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                ) 
-            },
-            text = {
-                Text(
-                    text = stringResource(R.string.disclaimer_body),
-                    color = StpOnSurfaceVariant,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showDialog = false }) {
-                    Text("OK", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                }
-            },
-            containerColor = StpSurface,
-            shape = RoundedCornerShape(24.dp)
-        )
-    }
-}
-
-@Composable
-fun LoginFormContainer(
-    loginMode: Int,
-    onLoginModeChange: (Int) -> Unit,
-    viewModel: PlayerViewModel,
-    isLoading: Boolean,
-    errorMessage: String?,
-    passwordFocusRequester: FocusRequester,
-    isWide: Boolean
-) {
-    Box(
-        modifier = Modifier
-            .widthIn(max = 400.dp)
-            .padding(horizontal = if (isWide) 0.dp else 24.dp)
-            .shadow(
-                elevation = 40.dp,
-                shape = RoundedCornerShape(32.dp),
-                ambientColor = Color.Black,
-                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-            )
-            .clip(RoundedCornerShape(32.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.08f),
-                        Color.White.copy(alpha = 0.02f)
-                    )
-                )
-            )
-            .border(
-                BorderStroke(
-                    1.dp,
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.25f),
-                            Color.White.copy(alpha = 0.05f)
-                        )
-                    )
-                ),
-                RoundedCornerShape(32.dp)
-            )
-            .padding(if (isWide) 32.dp else 24.dp)
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(bottom = 16.dp)
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Input,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.access_account),
-                    color = Color.White.copy(alpha = 0.5f),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp
-                )
-            }
-            
-            Row(
+        Dialog(onDismissRequest = { showDialog = false }) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 24.dp)
-                    .background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .widthIn(max = 440.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(LiveSurface)
+                    .padding(24.dp)
             ) {
-                LoginModeTab(text = stringResource(R.string.xtream_api), isSelected = loginMode == 0, modifier = Modifier.weight(1f)) { onLoginModeChange(0) }
-                LoginModeTab(text = stringResource(R.string.m3u_list), isSelected = loginMode == 1, modifier = Modifier.weight(1f)) { onLoginModeChange(1) }
-            }
-
-            AnimatedContent(
-                targetState = loginMode,
-                transitionSpec = {
-                    fadeIn(tween(300)) togetherWith fadeOut(tween(300))
-                },
-                label = "login_form"
-            ) { mode ->
-                if (mode == 0) {
-                    XtreamLoginForm(viewModel, isLoading, errorMessage, passwordFocusRequester)
-                } else {
-                    M3uLoginForm(viewModel, isLoading, errorMessage)
+                Text(stringResource(R.string.disclaimer_title), style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Spacer(Modifier.height(12.dp))
+                Text(stringResource(R.string.disclaimer_body), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+                Spacer(Modifier.height(20.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    HeroButton(text = stringResource(R.string.ok), icon = Icons.Default.Check, primary = true, isTv = adaptiveLayout().isTv) { showDialog = false }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun LoginModeTab(
-    text: String,
-    isSelected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "scale")
-    val backgroundColor = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
-    val contentColor = if (isSelected) Color.Black else Color.White.copy(alpha = 0.6f)
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .height(48.dp)
-            .scale(scale)
-            .onFocusChanged { isFocused = it.isFocused },
-        shape = RoundedCornerShape(12.dp),
-        color = if (isFocused && !isSelected) Color.White.copy(alpha = 0.1f) else backgroundColor,
-        border = if (isFocused) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = text,
-                color = if (isFocused && !isSelected) Color.White else contentColor,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-        }
-    }
-}
-
-@Composable
-fun XtreamLoginForm(
-    viewModel: PlayerViewModel,
-    isLoading: Boolean,
-    errorMessage: String?,
-    passwordFocusRequester: FocusRequester
-) {
-    var user by remember { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        LoginTextField(
-            value = user,
-            onValueChange = { user = it },
-            label = stringResource(R.string.username),
-            icon = Icons.Default.Person,
-            enabled = !isLoading
-        )
-
-        LoginTextField(
-            value = pass,
-            onValueChange = { pass = it },
-            label = stringResource(R.string.password),
-            icon = Icons.Default.Lock,
-            enabled = !isLoading,
-            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-            trailingIcon = {
-                IconButton(onClick = { showPassword = !showPassword }) {
-                    Icon(
-                        if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        null,
-                        tint = StpOnSurfaceVariant
-                    )
-                }
-            },
-            focusRequester = passwordFocusRequester
-        )
-
-        if (errorMessage != null) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = errorMessage,
-                    color = StpRed,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                
-                // Botão de Atualizar Status se for erro de expiração
-                if (errorMessage.contains("expir", ignoreCase = true) || errorMessage.contains("vencid", ignoreCase = true)) {
-                    TextButton(
-                        onClick = { viewModel.refreshSubscriptionStatus() },
-                        enabled = !isLoading,
-                        modifier = Modifier.padding(top = 4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("JÁ RENOVEI (ATUALIZAR)", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LoginButton(
-            text = stringResource(R.string.login_now),
-            isLoading = isLoading
-        ) {
-            viewModel.loginXtream(user, pass)
-        }
-    }
-}
-
-@Composable
-fun M3uLoginForm(
-    viewModel: PlayerViewModel,
-    isLoading: Boolean,
-    errorMessage: String?
-) {
-    var listName by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        LoginTextField(
-            value = listName,
-            onValueChange = { listName = it },
-            label = "Nome da Lista",
-            icon = Icons.Default.Description,
-            enabled = !isLoading
-        )
-
-        LoginTextField(
-            value = url,
-            onValueChange = { url = it },
-            label = stringResource(R.string.list_url),
-            icon = Icons.Default.Link,
-            enabled = !isLoading
-        )
-
-        if (errorMessage != null) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = errorMessage,
-                    color = StpRed,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                
-                // Botão de Atualizar Status se for erro de expiração
-                if (errorMessage.contains("expir", ignoreCase = true) || errorMessage.contains("vencid", ignoreCase = true)) {
-                    TextButton(
-                        onClick = { viewModel.refreshSubscriptionStatus() },
-                        enabled = !isLoading,
-                        modifier = Modifier.padding(top = 4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("JÁ RENOVEI (ATUALIZAR)", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LoginButton(
-            text = stringResource(R.string.login_now),
-            isLoading = isLoading
-        ) {
-            viewModel.loginM3u(listName, url)
-        }
-    }
-}
-
-@Composable
-fun LoginTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    enabled: Boolean = true,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
-    trailingIcon: @Composable (() -> Unit)? = null,
-    focusRequester: FocusRequester? = null
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (isFocused) 1.02f else 1f, label = "scale")
-    
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier
-            .fillMaxWidth()
-            .scale(scale)
-            .onFocusChanged { isFocused = it.isFocused }
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
-        label = { Text(label, fontSize = 14.sp) },
-        leadingIcon = {
-            Icon(
-                icon, 
-                null, 
-                tint = if (isFocused) MaterialTheme.colorScheme.primary else StpOnSurfaceVariant,
-                modifier = Modifier.size(22.dp)
-            )
-        },
-        trailingIcon = trailingIcon,
-        enabled = enabled,
-        visualTransformation = visualTransformation,
-        singleLine = true,
-        shape = RoundedCornerShape(16.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = StpSurfaceHigh.copy(alpha = 0.8f),
-            unfocusedContainerColor = Color.Black.copy(alpha = 0.2f),
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
-            focusedTextColor = Color.White,
-            unfocusedTextColor = Color.White.copy(alpha = 0.8f),
-            focusedLabelColor = MaterialTheme.colorScheme.primary,
-            unfocusedLabelColor = StpOnSurfaceVariant
-        )
-    )
-}
-
-@Composable
-fun LoginButton(
-    text: String,
-    isLoading: Boolean,
-    onClick: () -> Unit
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "scale")
-    
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isFocused) 1.02f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
-    )
-
-    val shimmerX by infiniteTransition.animateFloat(
-        initialValue = -1000f,
-        targetValue = 1000f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2000, easing = LinearEasing)
-        ),
-        label = "shimmer_x"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .scale(scale * pulseScale)
-            .onFocusChanged { isFocused = it.isFocused }
-            .shadow(
-                elevation = if (isFocused) 20.dp else 10.dp,
-                shape = RoundedCornerShape(16.dp),
-                spotColor = MaterialTheme.colorScheme.primary
-            )
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                Brush.horizontalGradient(
-                    if (isFocused) 
-                        listOf(Color.White, Color.White)
-                    else 
-                        listOf(MaterialTheme.colorScheme.primary, Color(0xFFFFC107))
-                )
-            )
-            .clickable(enabled = !isLoading) { onClick() }
-            .drawWithContent {
-                drawContent()
-                if (!isFocused) {
-                    clipRect {
-                        val brush = Brush.linearGradient(
-                            colors = listOf(Color.Transparent, Color.White.copy(0.3f), Color.Transparent),
-                            start = androidx.compose.ui.geometry.Offset(shimmerX, 0f),
-                            end = androidx.compose.ui.geometry.Offset(shimmerX + 300f, 300f)
-                        )
-                        drawRect(brush = brush, blendMode = androidx.compose.ui.graphics.BlendMode.Overlay)
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        if (isLoading) {
-            CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.Black, strokeWidth = 3.dp)
-        } else {
-            Text(
-                text = text.uppercase(),
-                color = if (isFocused) Color.Black else Color.Black,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 2.sp
-            )
         }
     }
 }
@@ -683,46 +516,29 @@ fun LoginButton(
 @Composable
 fun ContactSupportSection() {
     val context = LocalContext.current
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.no_account_q),
-            color = Color.White.copy(alpha = 0.5f),
-            fontSize = 14.sp
-        )
-        Surface(
-            onClick = {
-                try {
-                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://wa.link/k6h325"))
-                    context.startActivity(intent)
-                } catch (e: Exception) {
-                    Toast.makeText(context, "Não foi possível abrir o link", Toast.LENGTH_SHORT).show()
+    var focused by remember { mutableStateOf(false) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(R.string.no_account_q), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (focused) Color.White else Color.White.copy(alpha = 0.1f))
+                .onFocusChanged { focused = it.isFocused }
+                .clickable {
+                    try {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://wa.link/k6h325")))
+                    } catch (e: Exception) {
+                        Toast.makeText(context, context.getString(R.string.could_not_open_link), Toast.LENGTH_SHORT).show()
+                    }
                 }
-            },
-            shape = RoundedCornerShape(12.dp),
-            color = Color.White.copy(alpha = 0.05f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.logo),
-                    contentDescription = null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = stringResource(R.string.click_here_to_activate),
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            Box(Modifier.size(22.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.logo), null, tint = Color.Unspecified, modifier = Modifier.size(22.dp))
             }
+            Spacer(Modifier.width(10.dp))
+            Text(stringResource(R.string.click_here_to_activate), style = MaterialTheme.typography.labelLarge, color = if (focused) LiveInk else Color.White)
         }
     }
 }

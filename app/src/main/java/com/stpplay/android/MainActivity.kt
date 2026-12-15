@@ -16,13 +16,20 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.stpplay.android.ui.LocalAdaptiveLayout
 import com.stpplay.android.ui.PlayerApp
+import com.stpplay.android.ui.rememberAdaptiveLayout
 import com.stpplay.android.ui.PlayerViewModel
 import com.stpplay.android.ui.theme.IPTVPlayerTheme
 import com.stpplay.android.ui.findActivity
@@ -87,10 +94,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            CompositionLocalProvider(LocalContext provides localizedContext) {
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalAdaptiveLayout provides rememberAdaptiveLayout()
+            ) {
                 IPTVPlayerTheme(primaryColor = finalColor) {
                     Surface(
-                        modifier = Modifier.fillMaxSize(),
+                        // Celular deitado: mantém o conteúdo fora do recorte da câmera (em pé e na TV é zero)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
                         color = MaterialTheme.colorScheme.background,
                     ) {
                         PlayerApp()

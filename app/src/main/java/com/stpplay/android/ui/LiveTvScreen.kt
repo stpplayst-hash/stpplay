@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,11 +62,11 @@ fun TvLiveTvScreen(
     viewModel: PlayerViewModel,
     onNavigate: (Screen) -> Unit
 ) {
-    val configuration = LocalConfiguration.current
-    val isCompactHeight = configuration.screenHeightDp < 500
+    val layout = adaptiveLayout()
+    val isCompactHeight = layout.isCompactHeight
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    
+
     var categorySearch by remember { mutableStateOf("") }
     var channelSearch by remember { mutableStateOf("") }
     var isGridView by remember { mutableStateOf(false) }
@@ -75,80 +76,88 @@ fun TvLiveTvScreen(
     val recentLiveChannels by viewModel.recentLiveChannels.collectAsState()
     val liveCategories by viewModel.liveCategories.collectAsState()
     val favoriteChannels by viewModel.favoriteChannels.collectAsState()
-    
-    val allGroups = remember(liveCategories, lockedCategories, shouldHideLocked, recentLiveChannels, favoriteChannels) { 
-        val priorityKeywords = listOf("filmes e series", "jogos do dia", "infantil", "globo sudeste", "record", "portugal", "portugal esportes", "hbo")
-        val list = mutableListOf<String>()
-        if (recentLiveChannels.isNotEmpty()) list.add("Recentes")
-        if (favoriteChannels.isNotEmpty()) list.add("Favoritos")
 
-        val contentGroups = liveCategories.asSequence()
-            .filter { !shouldHideLocked || !lockedCategories.contains(it.trim()) }
-            .sortedWith(
-                compareBy<String> { group ->
-                    val normalized = group.trim().lowercase().replace("é", "e").replace("á", "a").replace("ã", "a")
-                    val index = priorityKeywords.indexOfFirst { normalized.contains(it) }
-                    if (index != -1) index else Int.MAX_VALUE
-                }.thenBy { it }
-            )
-            .toList()
-        
-        list.addAll(contentGroups)
-        list
+    val allGroups = remember(liveCategories, lockedCategories, shouldHideLocked, recentLiveChannels, favoriteChannels) {
+        buildList {
+            if (recentLiveChannels.isNotEmpty()) add(LIVE_GROUP_RECENT)
+            if (favoriteChannels.isNotEmpty()) add(LIVE_GROUP_FAVORITES)
+            addAll(sortLiveGroups(liveCategories.filter { !shouldHideLocked || !lockedCategories.contains(it.trim()) }))
+        }
     }
+    val recentLabel = stringResource(R.string.recent_category)
+    val favoritesLabel = stringResource(R.string.favorites)
     val filteredGroups = remember(allGroups, categorySearch) {
-        allGroups.filter { it.contains(categorySearch, ignoreCase = true) }
+        allGroups.filter {
+            val label = when (it) { LIVE_GROUP_RECENT -> recentLabel; LIVE_GROUP_FAVORITES -> favoritesLabel; else -> it }
+            label.contains(categorySearch, ignoreCase = true)
+        }
     }
-    
+
     var selectedGroup by remember { mutableStateOf("") }
-    var showUnlockDialog by remember { mutableStateOf(value = false) }
     var groupToUnlock by remember { mutableStateOf<String?>(null) }
-    
+
     LaunchedEffect(allGroups) {
         if (selectedGroup.isEmpty() || !allGroups.contains(selectedGroup)) {
             selectedGroup = allGroups.firstOrNull() ?: ""
         }
     }
-    
+
     val channels by viewModel.channels.collectAsState()
-    val groupChannels = remember(channels, selectedGroup, recentLiveChannels, favoriteChannels) { 
+    val groupChannels = remember(channels, selectedGroup, recentLiveChannels, favoriteChannels) {
         when (selectedGroup) {
-            "Recentes" -> recentLiveChannels
-            "Favoritos" -> favoriteChannels
-            else -> channels.filter { it.group == selectedGroup } 
+            LIVE_GROUP_RECENT -> recentLiveChannels
+            LIVE_GROUP_FAVORITES -> favoriteChannels
+            else -> channels.filter { it.group == selectedGroup }
         }
     }
     val filteredChannels = remember(groupChannels, channelSearch) {
         groupChannels.filter { it.name.contains(channelSearch, ignoreCase = true) }
     }
-    
+    val groupCounts = remember(channels) { channels.groupingBy { it.group }.eachCount() }
+
     var focusedChannel by remember { mutableStateOf(filteredChannels.firstOrNull()) }
     var selectedEpgProgram by remember { mutableStateOf<EpgProgramEntity?>(null) }
     val initialFocusRequester = remember { FocusRequester() }
 
+    val isTv = layout.isTv
     LaunchedEffect(Unit) {
+        if (!isTv) return@LaunchedEffect // foco automático só faz sentido com controle remoto
         delay(1000)
         try { initialFocusRequester.requestFocus() } catch (_: Exception) {}
     }
 
     val upcomingPrograms by remember(focusedChannel) {
         selectedEpgProgram = null
-        if (focusedChannel != null && focusedChannel!!.streamId != null) {
-            viewModel.getUpcomingPrograms(focusedChannel!!.streamId!!, focusedChannel!!.epgChannelId)
-        } else {
-            kotlinx.coroutines.flow.flowOf(emptyList())
-        }
+        val ch = focusedChannel
+        if (ch?.streamId != null) viewModel.getUpcomingPrograms(ch.streamId, ch.epgChannelId)
+        else kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsState(initial = emptyList())
 
-    val previewPlayer = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE; volume = 0f } }
+    val focusedProgram by remember(focusedChannel) {
+        val ch = focusedChannel
+        if (ch?.streamId != null) viewModel.getCurrentProgramForChannel(ch.streamId, ch.epgChannelId)
+        else kotlinx.coroutines.flow.flowOf(null)
+    }.collectAsState(initial = null)
+
+    // Prévia sem som. "Pronto" = primeiro quadro desenhado de verdade (antes era um atraso fixo de 1,5s).
+    var isVideoReady by remember { mutableStateOf(false) }
+    val previewPlayer = remember {
+        ExoPlayer.Builder(context).build().apply {
+            repeatMode = Player.REPEAT_MODE_ONE
+            volume = 0f
+            addListener(object : Player.Listener {
+                override fun onRenderedFirstFrame() { isVideoReady = true }
+            })
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event -> 
+        val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) previewPlayer.pause()
             else if (event == Lifecycle.Event.ON_RESUME) previewPlayer.play()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { 
+        onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             previewPlayer.release()
         }
@@ -161,58 +170,42 @@ fun TvLiveTvScreen(
     }
 
     LaunchedEffect(focusedChannel) {
+        isVideoReady = false
+        previewPlayer.stop()
         focusedChannel?.let { channel ->
             viewModel.loadEpg(channel.streamId ?: "")
+            // Espera o controle parar num canal antes de abrir o vídeo:
+            // percorrer a lista não abre uma conexão por canal (a conta pode ter só 1 conexão)
+            delay(600)
             previewPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(channel.url)))
             previewPlayer.prepare()
+            previewPlayer.play()
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(StpBackground)) {
-        // Backdrop
-        AnimatedContent(targetState = focusedChannel, label = "bg") { channel ->
-            channel?.let {
-                AsyncImage(model = it.logo, contentDescription = null, modifier = Modifier.fillMaxSize().blur(40.dp), contentScale = ContentScale.Crop, alpha = 0.2f)
+    Box(modifier = Modifier.fillMaxSize().background(LiveInk)) {
+        // Fundo: logo do canal em foco, bem desfocado
+        AnimatedContent(targetState = focusedChannel?.logo, label = "bg") { logo ->
+            if (logo != null) {
+                AsyncImage(model = logo, contentDescription = null, modifier = Modifier.fillMaxSize().blur(60.dp), contentScale = ContentScale.Crop, alpha = 0.18f)
             }
         }
-        Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, StpBackground.copy(alpha = 0.5f), StpBackground))))
+        Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, LiveInk.copy(alpha = 0.6f), LiveInk))))
 
         Row(modifier = Modifier.fillMaxSize()) {
-            PremiumNavigationRail(currentScreen = Screen.Live, onNavigate = onNavigate)
+            Spacer(modifier = Modifier.width(layout.railReplacementWidth))
 
-            Column(modifier = Modifier.fillMaxSize().padding(top = 24.dp, start = 12.dp, end = if (isCompactHeight) 16.dp else 32.dp)) {
-                Row(modifier = Modifier.fillMaxWidth().padding(bottom = if (isCompactHeight) 8.dp else 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.canais), color = Color.White, fontSize = if (isCompactHeight) 22.sp else 28.sp, fontWeight = FontWeight.Black)
-                        Spacer(modifier = Modifier.width(24.dp))
-                        
-                        // BOTÃO DE ALTERNÂNCIA (LISTA / GRADE)
-                        var isToggleFocused by remember { mutableStateOf(false) }
-                        Surface(
-                            onClick = { isGridView = !isGridView },
-                            modifier = Modifier.height(36.dp).onFocusChanged { isToggleFocused = it.isFocused },
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (isToggleFocused) Color.White else Color.White.copy(alpha = 0.1f),
-                            border = if (isToggleFocused) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                Icon(
-                                    if (isGridView) Icons.AutoMirrored.Filled.List else Icons.Default.GridView, 
-                                    null, 
-                                    tint = if (isToggleFocused) Color.Black else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    if (isGridView) stringResource(R.string.mode_list) else stringResource(R.string.mode_grid), 
-                                    color = if (isToggleFocused) Color.Black else Color.White, 
-                                    fontSize = 11.sp, 
-                                    fontWeight = FontWeight.Black
-                                )
-                            }
-                        }
-                    }
-                    TvClock()
+            Column(modifier = Modifier.fillMaxSize().padding(top = layout.contentTop, start = 12.dp, end = layout.edgeEnd(if (isCompactHeight) 16.dp else 32.dp))) {
+                // Cabeçalho: título, total e alternância lista/guia
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = if (isCompactHeight) 8.dp else 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(stringResource(R.string.nav_live), style = if (isCompactHeight) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium, color = Color.White)
+                    Spacer(Modifier.width(12.dp))
+                    Text(stringResource(R.string.live_channels_count, channels.size), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+                    Spacer(Modifier.weight(1f))
+                    LiveViewToggle(isGridView = isGridView, onToggle = { isGridView = !isGridView })
                 }
 
                 if (isGridView) {
@@ -222,232 +215,127 @@ fun TvLiveTvScreen(
                         onChannelClick = { viewModel.selectChannel(it) }
                     )
                 } else {
-                    Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (isCompactHeight) 12.dp else 20.dp)) {
+                    Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (isCompactHeight) 12.dp else 24.dp)) {
                         // CATEGORIAS
-                        Column(modifier = Modifier.weight(0.40f)) {
-                            OutlinedTextField(
+                        Column(modifier = Modifier.weight(0.30f)) {
+                            LiveSearchField(
                                 value = categorySearch,
                                 onValueChange = { categorySearch = it },
-                                placeholder = { Text(stringResource(R.string.search_category), color = StpOnSurfaceVariant, fontSize = 13.sp) },
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).height(if (isCompactHeight) 44.dp else 56.dp),
-                                shape = RoundedCornerShape(24.dp),
-                                singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = StpSurface, unfocusedContainerColor = StpSurface, focusedBorderColor = MaterialTheme.colorScheme.primary)
+                                placeholder = stringResource(R.string.search_category),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                             )
-                            
-                            LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                items(filteredGroups) { group ->
-                                    var isFocused by remember { mutableStateOf(false) }
-                                    val isSelected = selectedGroup == group
+                            LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                                items(filteredGroups, key = { it }) { group ->
                                     val isLocked = lockedCategories.contains(group.trim())
-                                    val animatedBg by animateColorAsState(if (isFocused) MaterialTheme.colorScheme.primary else if (isSelected) StpSurfaceHigh else Color.Transparent, label = "bg")
-                                    
-                                    Surface(
-                                        onClick = { if (isLocked) { groupToUnlock = group; showUnlockDialog = true } else { selectedGroup = group } },
-                                        modifier = Modifier.fillMaxWidth().onFocusChanged { isFocused = it.isFocused; if (it.isFocused && !isLocked) selectedGroup = group },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = animatedBg
-                                    ) {
-                                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            if (isLocked) {
-                                                Icon(Icons.Default.Lock, null, tint = if (isFocused) Color.Black else StpRed, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(10.dp))
-                                            }
-                                            val icon = when (group) {
-                                                "Recentes" -> Icons.Default.History
-                                                "Favoritos" -> Icons.Default.Favorite
-                                                else -> null
-                                            }
-                                            if (icon != null) {
-                                                Icon(icon, null, tint = if (group == "Favoritos") StpRed else if (isFocused) Color.Black else MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(10.dp))
-                                            }
-
-                                            Text(text = group, color = if (isFocused) Color.Black else Color.White, fontSize = 13.sp, fontWeight = if (isFocused || isSelected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE))
-                                            if (!isLocked && group != "Recentes" && group != "Favoritos") Text(text = channels.count { it.group == group }.toString(), color = if (isFocused) Color.Black.copy(0.6f) else StpOnSurfaceVariant, fontSize = 11.sp)
-                                        }
-                                    }
+                                    TvCategoryItem(
+                                        label = liveGroupLabel(group),
+                                        icon = if (isLocked) Icons.Default.Lock else liveGroupIcon(group),
+                                        count = if (isLocked || group == LIVE_GROUP_RECENT || group == LIVE_GROUP_FAVORITES) null else groupCounts[group],
+                                        selected = selectedGroup == group,
+                                        onFocus = { if (!isLocked) selectedGroup = group },
+                                        onClick = { if (isLocked) groupToUnlock = group else selectedGroup = group }
+                                    )
                                 }
                             }
                         }
 
                         // CANAIS
-                        Column(modifier = Modifier.weight(0.60f)) {
-                            OutlinedTextField(
+                        Column(modifier = Modifier.weight(0.40f)) {
+                            LiveSearchField(
                                 value = channelSearch,
                                 onValueChange = { channelSearch = it },
-                                placeholder = { Text(stringResource(R.string.search_channels), color = StpOnSurfaceVariant, fontSize = 13.sp) },
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).height(if (isCompactHeight) 44.dp else 56.dp),
-                                shape = RoundedCornerShape(24.dp),
-                                singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = StpSurface, unfocusedContainerColor = StpSurface, focusedBorderColor = MaterialTheme.colorScheme.primary)
+                                placeholder = stringResource(R.string.live_search_hint),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
                             )
-
-                            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                                items(filteredChannels) { channel ->
+                            if (filteredChannels.isEmpty()) {
+                                Text(stringResource(R.string.no_channels_found), style = MaterialTheme.typography.bodyLarge, color = LiveMuted, modifier = Modifier.padding(16.dp))
+                            }
+                            LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                                itemsIndexed(filteredChannels, key = { _, ch -> ch.streamId ?: ch.url }) { index, channel ->
                                     var isFocused by remember { mutableStateOf(false) }
-                                    val isSelected = focusedChannel?.streamId == channel.streamId
-                                    Surface(
+                                    val program by remember(channel.streamId) {
+                                        channel.streamId?.let { viewModel.getCurrentProgramForChannel(it, channel.epgChannelId) }
+                                            ?: kotlinx.coroutines.flow.flowOf(null)
+                                    }.collectAsState(initial = null)
+                                    LiveChannelRow(
+                                        channel = channel,
+                                        program = program,
+                                        isFavorite = favorites.contains(channel.streamId),
+                                        focused = isFocused,
+                                        highlight = focusedChannel?.streamId == channel.streamId,
+                                        compact = isCompactHeight,
+                                        onToggleFavorite = { viewModel.toggleFavorite(channel.streamId) },
                                         onClick = { viewModel.selectChannel(channel) },
-                                        modifier = Modifier.fillMaxWidth().then(if (filteredChannels.indexOf(channel) == 0) Modifier.focusRequester(initialFocusRequester) else Modifier).onFocusChanged { isFocused = it.isFocused; if (it.isFocused) focusedChannel = channel },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (isFocused) Color.White.copy(0.1f) else if (isSelected) MaterialTheme.colorScheme.primary.copy(0.1f) else Color.Transparent,
-                                        border = if (isFocused) BorderStroke(2.dp, Color.White) else null
-                                    ) {
-                                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            AsyncImage(model = channel.logo, contentDescription = null, modifier = Modifier.size(40.dp).clip(RoundedCornerShape(4.dp)).background(StpSurfaceHigh), contentScale = ContentScale.Crop, error = painterResource(R.drawable.logo))
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(text = channel.name, color = if (isFocused) Color.White else if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(0.9f), fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                                val currentProg by viewModel.getCurrentProgramForChannel(channel.streamId ?: "").collectAsState(initial = null)
-                                                if (currentProg != null) Text(text = currentProg!!.title, color = if (isFocused) Color.White.copy(0.7f) else StpOnSurfaceVariant, fontSize = 11.sp, maxLines = 1)
-                                            }
-                                            
-                                            val isFav = favorites.contains(channel.streamId)
-                                            var isHeartFocused by remember { mutableStateOf(false) }
-                                            IconButton(
-                                                onClick = { viewModel.toggleFavorite(channel.streamId) },
-                                                modifier = Modifier.size(36.dp).onFocusChanged { isHeartFocused = it.isFocused }.background(if (isHeartFocused) Color.White.copy(alpha = 0.2f) else Color.Transparent, CircleShape)
-                                            ) {
-                                                Icon(imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = null, tint = if (isHeartFocused) Color.White else if (isFav) StpRed else Color.White.copy(alpha = 0.3f), modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                    }
+                                        modifier = Modifier
+                                            .then(if (index == 0) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                            .onFocusChanged { isFocused = it.hasFocus; if (it.hasFocus) focusedChannel = channel }
+                                    )
                                 }
                             }
                         }
 
-                        // PREVIEW & EPG
+                        // PRÉVIA E PROGRAMAÇÃO
                         Column(modifier = Modifier.weight(0.45f)) {
-                            Card(modifier = Modifier.fillMaxWidth().aspectRatio(16/9f), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color.White.copy(0.1f))) {
-                                Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                                    AndroidView(factory = { PlayerView(it).apply { player = previewPlayer; useController = false } }, modifier = Modifier.fillMaxSize())
-                                    
-                                    // ZAPPING INSTANTÂNEO: Mostrar Logo HD enquanto o vídeo carrega
-                                    var isVideoReady by remember { mutableStateOf(false) }
-                                    LaunchedEffect(focusedChannel) {
-                                        isVideoReady = false
-                                        delay(1500) // Simular tempo de buffer para garantir transição suave
-                                        isVideoReady = true
-                                    }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16 / 9f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.Black)
+                            ) {
+                                AndroidView(factory = { PlayerView(it).apply { player = previewPlayer; useController = false } }, modifier = Modifier.fillMaxSize())
 
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = !isVideoReady,
-                                        enter = fadeIn(),
-                                        exit = fadeOut(tween(800))
-                                    ) {
-                                        Box(modifier = Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                                            AsyncImage(
-                                                model = focusedChannel?.logo,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(100.dp).blur(if(!isVideoReady) 0.dp else 20.dp),
-                                                contentScale = ContentScale.Fit,
-                                                alpha = 0.6f
-                                            )
-                                        }
+                                // Enquanto o vídeo não aparece, mostra o logo do canal
+                                androidx.compose.animation.AnimatedVisibility(visible = !isVideoReady, enter = fadeIn(), exit = fadeOut(tween(500))) {
+                                    Box(modifier = Modifier.fillMaxSize().background(LiveSurface), contentAlignment = Alignment.Center) {
+                                        ChannelLogoTile(focusedChannel?.logo, Modifier.size(width = 140.dp, height = 96.dp))
                                     }
+                                }
 
-                                    Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.8f)))))
-                                    
-                                    Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(focusedChannel?.name ?: "", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
-                                            focusedChannel?.let { channel ->
-                                                val isFav = favorites.contains(channel.streamId)
-                                                var isFavFocused by remember { mutableStateOf(false) }
-                                                Surface(
-                                                    onClick = { viewModel.toggleFavorite(channel.streamId) },
-                                                    modifier = Modifier.size(40.dp).onFocusChanged { isFavFocused = it.isFocused },
-                                                    shape = CircleShape,
-                                                    color = if (isFavFocused) Color.White else Color.Black.copy(alpha = 0.5f),
-                                                    border = if (isFavFocused) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = null, tint = if (isFavFocused) Color.Black else if (isFav) StpRed else Color.White, modifier = Modifier.size(20.dp))
-                                                    }
-                                                }
+                                Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(0.85f))))
+
+                                // Selo AO VIVO
+                                Row(
+                                    modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
+                                        .clip(RoundedCornerShape(6.dp)).background(LiveRedDot).padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White))
+                                    Text(stringResource(R.string.live_badge), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                                }
+
+                                Column(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp)) {
+                                    Text(focusedChannel?.name ?: "", style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    focusedProgram?.let { p ->
+                                        Text(p.title, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+                                            Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(0.2f))) {
+                                                Box(Modifier.fillMaxWidth(programProgress(p)).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
                                             }
-                                        }
-                                        
-                                        val currentProg by if (focusedChannel?.streamId != null) viewModel.getCurrentProgramForChannel(focusedChannel!!.streamId!!).collectAsState(initial = null) else remember { mutableStateOf(null) }
-                                        if (currentProg != null) {
-                                            val progress = remember(currentProg) { val now = System.currentTimeMillis(); if (currentProg!!.stopTimestamp > currentProg!!.startTimestamp) (now - currentProg!!.startTimestamp).toFloat() / (currentProg!!.stopTimestamp - currentProg!!.startTimestamp) else 0f }
-                                            Text(currentProg!!.title, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                            LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.6f).height(2.dp).clip(CircleShape), color = MaterialTheme.colorScheme.primary, trackColor = Color.White.copy(0.1f))
+                                            Text(programTimeRange(p), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(0.75f))
                                         }
                                     }
                                 }
                             }
-                            
+
                             Spacer(modifier = Modifier.height(16.dp))
-                            Text(stringResource(R.string.programming_label), color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                            Text(stringResource(R.string.programming_label), style = MaterialTheme.typography.titleSmall, color = Color.White)
                             Spacer(modifier = Modifier.height(8.dp))
-                            
-                            LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+
+                            if (upcomingPrograms.isEmpty()) {
+                                Text(stringResource(R.string.no_epg), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+                            }
+                            LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
                                 items(upcomingPrograms) { program ->
-                                    var isFocused by remember { mutableStateOf(false) }
-                                    val isSelected = selectedEpgProgram == program
-                                    val hasReminder = activeReminders.any { it.streamId == program.streamId && it.startTimestamp == program.startTimestamp }
-                                    val time = remember(program) { val sdf = SimpleDateFormat("HH:mm", Locale.getDefault()); "${sdf.format(Date(program.startTimestamp))} - ${sdf.format(Date(program.stopTimestamp))}" }
-                                    
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isSelected && !isFocused) StpSurfaceHigh else Color.Transparent)
-                                    ) {
-                                        Surface(
-                                            onClick = { selectedEpgProgram = if (isSelected) null else program },
-                                            modifier = Modifier.fillMaxWidth().onFocusChanged { isFocused = it.isFocused },
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (isFocused) Color.White.copy(0.1f) else Color.Transparent
-                                        ) {
-                                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Text(text = time, color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                                Spacer(modifier = Modifier.width(12.dp))
-                                                Text(text = program.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
-                                                if (hasReminder) Icon(Icons.Default.NotificationsActive, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                                            }
-                                        }
-                                        
-                                        if (isSelected) {
-                                            Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-                                                Text(
-                                                    text = program.description ?: stringResource(R.string.no_description), 
-                                                    color = Color.White.copy(0.6f), 
-                                                    fontSize = 12.sp, 
-                                                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
-                                                )
-                                                
-                                                var isBtnFocused by remember { mutableStateOf(false) }
-                                                Button(
-                                                    onClick = { viewModel.toggleReminder(program, focusedChannel?.name ?: "") }, 
-                                                    modifier = Modifier
-                                                        .onFocusChanged { isBtnFocused = it.isFocused }
-                                                        .height(32.dp), 
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = if (isBtnFocused) Color.White else (if (hasReminder) Color.White.copy(0.1f) else MaterialTheme.colorScheme.primary)
-                                                    ), 
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                                    border = if (hasReminder || isBtnFocused) BorderStroke(1.dp, if (isBtnFocused) MaterialTheme.colorScheme.primary else Color.White.copy(0.3f)) else null
-                                                ) {
-                                                    Icon(
-                                                        if (hasReminder) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive, 
-                                                        null, 
-                                                        tint = if (isBtnFocused) Color.Black else (if (hasReminder) Color.White else Color.Black), 
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text(
-                                                        if (hasReminder) stringResource(R.string.remove_caps) else stringResource(R.string.reminder_label), 
-                                                        color = if (isBtnFocused) Color.Black else (if (hasReminder) Color.White else Color.Black), 
-                                                        fontSize = 10.sp, 
-                                                        fontWeight = FontWeight.Black
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                    TvEpgProgramItem(
+                                        program = program,
+                                        isNow = System.currentTimeMillis() in program.startTimestamp until program.stopTimestamp,
+                                        expanded = selectedEpgProgram == program,
+                                        hasReminder = activeReminders.any { it.streamId == program.streamId && it.startTimestamp == program.startTimestamp },
+                                        onToggleExpand = { selectedEpgProgram = if (selectedEpgProgram == program) null else program },
+                                        onToggleReminder = { viewModel.toggleReminder(program, focusedChannel?.name ?: "") }
+                                    )
                                 }
                             }
                         }
@@ -457,16 +345,156 @@ fun TvLiveTvScreen(
         }
     }
 
-    if (showUnlockDialog) {
+    groupToUnlock?.let { group ->
         ParentalPinDialog(
-            onDismiss = { showUnlockDialog = false },
+            onDismiss = { groupToUnlock = null },
             onVerify = { viewModel.verifyParentalPin(it) },
             onSuccess = {
-                showUnlockDialog = false
-                selectedGroup = groupToUnlock ?: ""
+                selectedGroup = group
+                groupToUnlock = null
             },
             title = stringResource(R.string.unlock_category),
-            description = stringResource(R.string.enter_pin_to_access, groupToUnlock ?: "")
+            description = stringResource(R.string.enter_pin_to_access, group)
         )
+    }
+}
+
+/** Alternância entre lista de canais e guia em grade. Foco: pílula branca. */
+@Composable
+private fun LiveViewToggle(isGridView: Boolean, onToggle: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (focused) Color.White else LiveSurface)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val fg = if (focused) LiveInk else Color.White
+        Icon(if (isGridView) Icons.AutoMirrored.Filled.List else Icons.Default.GridView, null, tint = fg, modifier = Modifier.size(18.dp))
+        Text(stringResource(if (isGridView) R.string.mode_list else R.string.mode_grid), style = MaterialTheme.typography.labelMedium, color = fg)
+    }
+}
+
+/** Categoria na coluna da esquerda. Selecionada: fundo sutil + ponto dourado. Em foco: pílula branca. */
+@Composable
+internal fun TvCategoryItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    count: Int?,
+    selected: Boolean,
+    onFocus: () -> Unit,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(
+        when { focused -> Color.White; selected -> LiveSurfaceHigh; else -> Color.Transparent }, label = "catBg"
+    )
+    val fg = if (focused) LiveInk else if (selected) Color.White else Color.White.copy(alpha = 0.75f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier)
+        )
+        if (count != null) Text(count.toString(), style = MaterialTheme.typography.bodySmall, color = if (focused) LiveInk.copy(0.6f) else LiveMuted)
+        if (selected && !focused) {
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(5.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+        }
+    }
+}
+
+/** Item da programação: horário, título; ao abrir mostra descrição e botão de lembrete. */
+@Composable
+private fun TvEpgProgramItem(
+    program: EpgProgramEntity,
+    isNow: Boolean,
+    expanded: Boolean,
+    hasReminder: Boolean,
+    onToggleExpand: () -> Unit,
+    onToggleReminder: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val time = remember(program) { programTimeRange(program) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (expanded && !focused) LiveSurfaceHigh else Color.Transparent)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (focused) Color.White else Color.Transparent)
+                .onFocusChanged { focused = it.isFocused }
+                .clickable(onClick = onToggleExpand)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val fg = if (focused) LiveInk else Color.White
+            Text(time, style = MaterialTheme.typography.bodySmall, color = if (focused) LiveInk.copy(0.65f) else LiveMuted, modifier = Modifier.width(92.dp))
+            if (isNow) {
+                Text(
+                    stringResource(R.string.now_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (focused) LiveInk else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+            }
+            Text(program.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (hasReminder) Icon(Icons.Default.NotificationsActive, null, tint = if (focused) LiveInk else MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+        }
+
+        if (expanded) {
+            Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                Text(
+                    text = program.description?.takeIf { it.isNotBlank() } ?: stringResource(R.string.no_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(0.7f),
+                    modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
+                )
+                if (!isNow) {
+                    var btnFocused by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (btnFocused) Color.White else Color.White.copy(alpha = 0.14f))
+                            .onFocusChanged { btnFocused = it.isFocused }
+                            .clickable(onClick = onToggleReminder)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val fg = if (btnFocused) LiveInk else Color.White
+                        Icon(if (hasReminder) Icons.Default.NotificationsOff else Icons.Default.NotificationsActive, null, tint = fg, modifier = Modifier.size(16.dp))
+                        Text(stringResource(if (hasReminder) R.string.remove_caps else R.string.reminder_label), style = MaterialTheme.typography.labelMedium, color = fg)
+                    }
+                }
+            }
+        }
     }
 }

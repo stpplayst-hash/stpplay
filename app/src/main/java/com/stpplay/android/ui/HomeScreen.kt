@@ -35,10 +35,10 @@ fun HomeScreen(
 ) {
     var globalQuery by remember { mutableStateOf("") }
     val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val isWideScreen = configuration.screenWidthDp > 720
-    val isTVLayout = isLandscape || isWideScreen
-    val isSmallHeight = configuration.screenHeightDp < 500
+    val isLandscape = adaptiveLayout().isLandscape
+    val isWideScreen = adaptiveLayout().isLargeScreen
+    val isTVLayout = adaptiveLayout().isWideLayout
+    val isSmallHeight = adaptiveLayout().isCompactHeight
 
     val recommendations by viewModel.recommendations.collectAsState()
     val becauseYouWatched by viewModel.becauseYouWatched.collectAsState()
@@ -52,6 +52,7 @@ fun HomeScreen(
     val posterSizeMultiplier by viewModel.posterSize.collectAsState()
     val isHomeDataReady by viewModel.isHomeDataReady.collectAsState()
     val favItems by viewModel.favoriteChannels.collectAsState()
+    val recentLive by viewModel.recentLiveChannels.collectAsState()
 
     var showParentalDialog by remember { mutableStateOf(false) }
     var pendingChannel by remember { mutableStateOf<Channel?>(null) }
@@ -61,8 +62,10 @@ fun HomeScreen(
     val lazyListState = rememberLazyListState()
 
     // Requisitar foco inicial na Home para Android TV
+    // Só na TV: no toque, focar um botão sozinho deixa ele destacado sem motivo
+    val isTv = adaptiveLayout().isTv
     LaunchedEffect(Unit) {
-        if (isTVLayout) {
+        if (isTv) {
             delay(800) 
             try { 
                 if (viewModel.lastFocusedStreamId.value == null) {
@@ -116,10 +119,7 @@ fun HomeScreen(
         } else {
             Row(modifier = Modifier.fillMaxSize()) {
                 if (isTVLayout) {
-                    PremiumNavigationRail(
-                        currentScreen = Screen.Home,
-                        onNavigate = onNavigate
-                    )
+                    Spacer(modifier = Modifier.width(adaptiveLayout().railReplacementWidth))
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
@@ -134,7 +134,7 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .wrapContentHeight()
-                                    .padding(top = if (isTVLayout) 24.dp else 100.dp)
+                                    .padding(top = if (isTVLayout) adaptiveLayout().contentTop else 100.dp)
                                     .padding(bottom = 16.dp)
                             ) {
                                 focusedItem?.let {
@@ -162,17 +162,29 @@ fun HomeScreen(
                         LazyColumn(
                             state = lazyListState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 100.dp)
+                            contentPadding = PaddingValues(bottom = if (isTVLayout) 48.dp else 140.dp) // celular: espaço para a barra flutuante
                         ) {
                             // 2. CONTINUAR ASSISTINDO
                             if (continueWatching.isNotEmpty()) {
                                 item {
-                                    NetflixCategoryRowWithProgress(
+                                    ContinueWatchingRow(
                                         title = stringResource(R.string.continue_watching),
                                         items = continueWatching,
-                                        posterSizeMultiplier = posterSizeMultiplier,
                                         onShowDetail = { checkParentalAndExecute(it, onShowDetail) },
                                         onFocus = { focusedItem = it; viewModel.onItemFocused(it) }
+                                    )
+                                }
+                            }
+
+                            // AO VIVO AGORA: canais vistos recentemente, com o programa atual do EPG
+                            if (recentLive.isNotEmpty()) {
+                                item {
+                                    LiveNowRow(
+                                        title = stringResource(R.string.live_now),
+                                        channels = recentLive,
+                                        viewModel = viewModel,
+                                        // Canal ao vivo: toca direto (com PIN se a categoria for protegida)
+                                        onShowDetail = { checkParentalAndExecute(it) { ch -> viewModel.selectChannel(ch) } }
                                     )
                                 }
                             }
@@ -259,16 +271,6 @@ fun HomeScreen(
                         }
                     }
 
-                    if (isTVLayout) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.TopEnd
-                        ) {
-                            TvClock()
-                        }
-                    }
                 }
             }
 

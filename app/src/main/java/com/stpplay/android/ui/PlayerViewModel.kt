@@ -659,7 +659,8 @@ class PlayerViewModel @Inject constructor(
 
             var success = false
             var authError = false
-            
+            var serverIgnoredLogin = false
+
             for (apiUrl in urlsToTry) {
                 if (success || authError) break
                 
@@ -708,9 +709,15 @@ class PlayerViewModel @Inject constructor(
                     }
                 } catch (e: Exception) {
                     android.util.Log.w("PlayerViewModel", "Falha técnica em $apiUrl: ${e.message}")
-                    // Se for o último servidor da lista, mostra erro técnico
+                    if (e is com.stpplay.android.parser.XtreamParser.ServerNoResponseException) serverIgnoredLogin = true
+                    // Se for o último servidor da lista, mostra o erro
                     if (apiUrl == urlsToTry.last()) {
-                        _errorMessage.value = "Falha na ligação ao servidor. Verifique sua internet."
+                        _errorMessage.value = if (serverIgnoredLogin) {
+                            // Algum servidor conectou e não respondeu: a internet funciona, o login foi recusado
+                            "Usuário ou senha incorretos (ou servidor indisponível). Confira os dados e tente novamente."
+                        } else {
+                            "Falha na ligação ao servidor. Verifique sua internet."
+                        }
                     }
                     // Continua o loop para o próximo servidor
                 }
@@ -883,6 +890,20 @@ class PlayerViewModel @Inject constructor(
     fun createProfile(name: String, isKids: Boolean, iconResId: Int) {
         viewModelScope.launch {
             profileManager.createProfile(name, isKids, iconResId)
+        }
+    }
+
+    fun updateProfile(profile: ProfileEntity) {
+        viewModelScope.launch { profileManager.updateProfile(profile) }
+    }
+
+    fun deleteProfile(profile: ProfileEntity) {
+        viewModelScope.launch {
+            val reminders = profileManager.deleteProfile(profile)
+            // O alarme é um só por programa: só cancela se nenhum outro perfil ainda quiser o aviso
+            reminders.forEach { r ->
+                if (!repository.hasReminderInAnyProfile(r.streamId, r.startTimestamp)) cancelAlarm(r)
+            }
         }
     }
 

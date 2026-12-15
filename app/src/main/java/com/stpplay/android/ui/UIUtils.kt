@@ -35,11 +35,7 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 @Composable
-fun getGutter(): Dp {
-    val configuration = LocalConfiguration.current
-    val isTVLayout = configuration.screenWidthDp > 720 || configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    return if (isTVLayout) 0.dp else 20.dp
-}
+fun getGutter(): Dp = adaptiveLayout().gutter
 
 @Composable
 fun GlassySurface(

@@ -95,6 +95,12 @@ object XtreamParser {
         return creds.copy(url = cleanUrl, user = cleanUser, pass = cleanPass)
     }
 
+    /**
+     * O servidor aceitou a conexão mas não respondeu ao login dentro do tempo.
+     * A internet do usuário está funcionando; o mais provável é usuário ou senha incorretos.
+     */
+    class ServerNoResponseException : java.io.IOException("Servidor conectou mas não respondeu ao login")
+
     @OptIn(ExperimentalSerializationApi::class)
     private suspend fun fetchUserInfo(creds: PlaylistCredentials): UserInfo? = withContext(Dispatchers.IO) {
         val apiUrl = "${creds.url}/player_api.php?username=${creds.user}&password=${creds.pass}"
@@ -103,8 +109,16 @@ object XtreamParser {
             val connection = URL(apiUrl).openConnection() as HttpURLConnection
             connection.connectTimeout = 10000 // Reduzido para failover mais rápido
             connection.readTimeout = 10000
-            
-            val responseCode = connection.responseCode
+
+            // Conectar primeiro separa "sem internet / servidor fora" (falha aqui) de
+            // "servidor conectou mas não respondeu" (falha na leitura abaixo).
+            connection.connect()
+            val responseCode = try {
+                connection.responseCode
+            } catch (e: java.net.SocketTimeoutException) {
+                // Alguns painéis (ex.: stpsafu.com) não respondem a credenciais erradas, em vez de devolver auth=0
+                throw ServerNoResponseException()
+            }
             if (responseCode != 200) {
                 throw java.io.IOException("Servidor retornou erro HTTP: $responseCode")
             }

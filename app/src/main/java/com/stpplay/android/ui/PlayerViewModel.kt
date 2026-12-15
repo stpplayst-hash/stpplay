@@ -1022,7 +1022,8 @@ class PlayerViewModel @Inject constructor(
             repository.toggleReminder(reminder)
             if (repository.hasReminder(reminder.streamId, reminder.startTimestamp, profileId)) {
                 scheduleAlarm(reminder, channelName)
-            } else {
+            } else if (!repository.hasReminderInAnyProfile(reminder.streamId, reminder.startTimestamp)) {
+                // O alarme é um só por programa: só cancela se nenhum outro perfil ainda quiser o aviso
                 cancelAlarm(reminder)
             }
         }

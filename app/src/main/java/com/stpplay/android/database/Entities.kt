@@ -132,7 +132,8 @@ data class EpgProgramEntity(
 
 @Entity(
     tableName = "reminders",
-    primaryKeys = ["streamId", "startTimestamp"]
+    // profileId faz parte da chave (v13): cada perfil tem seus próprios lembretes
+    primaryKeys = ["streamId", "startTimestamp", "profileId"]
 )
 data class ReminderEntity(
     val streamId: String,

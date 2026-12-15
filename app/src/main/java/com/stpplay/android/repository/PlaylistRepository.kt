@@ -253,6 +253,9 @@ class PlaylistRepository @Inject constructor(
     suspend fun hasReminder(streamId: String, startTime: Long, profileId: String) =
         db.reminderDao().hasReminder(streamId, startTime, profileId)
 
+    suspend fun hasReminderInAnyProfile(streamId: String, startTime: Long) =
+        db.reminderDao().hasReminderInAnyProfile(streamId, startTime)
+
     fun getRecentSearches(profileId: String) = db.searchHistoryDao().getRecentSearches(profileId)
 
     suspend fun saveSearch(query: String, profileId: String) {

@@ -269,6 +269,10 @@ interface ReminderDao {
     
     @Query("SELECT EXISTS(SELECT 1 FROM reminders WHERE streamId = :streamId AND startTimestamp = :startTime AND profileId = :profileId)")
     suspend fun hasReminder(streamId: String, startTime: Long, profileId: String): Boolean
+
+    /** Se algum perfil ainda tem lembrete para este programa (o alarme é compartilhado). */
+    @Query("SELECT EXISTS(SELECT 1 FROM reminders WHERE streamId = :streamId AND startTimestamp = :startTime)")
+    suspend fun hasReminderInAnyProfile(streamId: String, startTime: Long): Boolean
 }
 
 @Dao

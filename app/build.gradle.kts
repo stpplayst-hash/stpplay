@@ -56,6 +56,15 @@ android {
     buildFeatures {
         compose = true
     }
+    sourceSets {
+        // Esquemas exportados do Room, usados pelo MigrationTestHelper
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
+}
+
+ksp {
+    // Exporta o esquema do Room a cada versão (commitar app/schemas/ no git)
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 kotlin {
@@ -85,7 +94,7 @@ dependencies {
     implementation(libs.androidx.media3.ui)
 
     implementation(libs.kotlinx.coroutines.android)
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("io.coil-kt:coil-compose:2.6.0")
 
     // Room
@@ -110,6 +119,7 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.androidx.room.testing)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)

@@ -151,26 +151,45 @@ object XtreamParser {
         }
     }
 
+    /**
+     * Abre a conexão com até [attempts] tentativas e devolve o stream da primeira resposta 200.
+     * Para na primeira resposta bem-sucedida; conexões que falham são fechadas antes da próxima tentativa.
+     * Erros 4xx (ex.: credenciais inválidas) não são repetidos. O chamador deve fechar o stream devolvido.
+     */
+    private suspend fun openStreamWithRetry(
+        apiUrl: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        attempts: Int = 3
+    ): InputStream? {
+        for (attempt in 1..attempts) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = URL(apiUrl).openConnection() as HttpURLConnection
+                connection.connectTimeout = connectTimeoutMs
+                connection.readTimeout = readTimeoutMs
+                val code = connection.responseCode
+                if (code == 200) return connection.inputStream
+                connection.disconnect()
+                Log.w(TAG, "Tentativa $attempt/$attempts: HTTP $code")
+                if (code in 400..499) return null
+            } catch (e: CancellationException) {
+                connection?.disconnect()
+                throw e
+            } catch (e: Exception) {
+                connection?.disconnect()
+                Log.w(TAG, "Tentativa $attempt/$attempts falhou: ${e.message}")
+            }
+            if (attempt < attempts) delay(1000L * attempt)
+        }
+        return null
+    }
+
     @OptIn(ExperimentalSerializationApi::class)
     private suspend fun fetchCategories(creds: PlaylistCredentials, action: String): Map<String, String> = withContext(Dispatchers.IO) {
         val apiUrl = "${creds.url}/player_api.php?username=${creds.user}&password=${creds.pass}&action=$action"
-        var inputStream: InputStream? = null
-        
-        repeat(3) {
-            try {
-                val connection = URL(apiUrl).openConnection() as HttpURLConnection
-                connection.connectTimeout = 20000
-                connection.readTimeout = 20000
-                if (connection.responseCode == 200) {
-                    inputStream = connection.inputStream
-                    return@repeat
-                }
-            } catch (e: Exception) {
-                delay(1000)
-            }
-        }
-        
-        val stream = inputStream ?: return@withContext emptyMap()
+        val stream = openStreamWithRetry(apiUrl, connectTimeoutMs = 20000, readTimeoutMs = 20000)
+            ?: return@withContext emptyMap()
         
         try {
             val jsonElement = json.decodeFromStream<JsonElement>(stream)
@@ -197,23 +216,9 @@ object XtreamParser {
     @OptIn(ExperimentalSerializationApi::class)
     private suspend fun fetchStream(creds: PlaylistCredentials, action: String, type: ContentType, catMap: Map<String, String>): List<Channel> = withContext(Dispatchers.IO) {
         val apiUrl = "${creds.url}/player_api.php?username=${creds.user}&password=${creds.pass}&action=$action"
-        var inputStream: InputStream? = null
-        
-        repeat(3) {
-            try {
-                val connection = URL(apiUrl).openConnection() as HttpURLConnection
-                connection.connectTimeout = 10000 // 10s para conectar
-                connection.readTimeout = 60000 // 60s para ler (listas grandes levam tempo)
-                if (connection.responseCode == 200) {
-                    inputStream = connection.inputStream
-                    return@repeat
-                }
-            } catch (e: Exception) {
-                delay(1000)
-            }
-        }
-
-        val stream = inputStream ?: return@withContext emptyList()
+        // 10s para conectar, 60s para ler (listas grandes levam tempo)
+        val stream = openStreamWithRetry(apiUrl, connectTimeoutMs = 10000, readTimeoutMs = 60000)
+            ?: return@withContext emptyList()
         
         try {
             // Decodifica diretamente do Stream para evitar alocar uma String gigante desnecessariamente

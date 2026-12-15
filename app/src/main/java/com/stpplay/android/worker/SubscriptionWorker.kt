@@ -36,11 +36,7 @@ class SubscriptionWorker @AssistedInject constructor(
         val loginType = authManager.getLoginType()
         val (user, pass) = authManager.getCredentials()
         if (loginType == "XTREAM" && !user.isNullOrBlank() && !pass.isNullOrBlank()) {
-            val savedUrl = authManager.getXtreamUrl() ?: "http://flashplay.top"
-            val serversToTry = mutableListOf<String>()
-            serversToTry.add(savedUrl)
-            val fallbacks = listOf("http://flashplay.top", "http://titanplayprincipal.com", "http://nobre.lat")
-            fallbacks.forEach { if (!serversToTry.contains(it)) serversToTry.add(it) }
+            val serversToTry = com.stpplay.android.data.ServerConfig.serversToTry(authManager.getXtreamUrl())
 
             for (baseUrl in serversToTry) {
                 try {

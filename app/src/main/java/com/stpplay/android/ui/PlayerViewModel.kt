@@ -44,13 +44,9 @@ class PlayerViewModel @Inject constructor(
     @param:ApplicationContext private val context: android.content.Context
 ) : ViewModel() {
 
-    private val xtreamServers = listOf(
-        "http://flashplay.top",
-        "http://titanplayprincipal.com",
-        "http://nobre.lat"
-    )
+    private val xtreamServers = com.stpplay.android.data.ServerConfig.XTREAM_SERVERS
 
-    private val defaultServerUrl = xtreamServers[0]
+    private val defaultServerUrl = com.stpplay.android.data.ServerConfig.DEFAULT_SERVER
 
     private val sensitiveKeywords = listOf(
         "XXX", "ADULT", "SEX", "PORN", "FOR MEN", "PLAYBOY", "VENUS", 

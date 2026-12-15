@@ -45,11 +45,7 @@ class PlaylistUpdateWorker @AssistedInject constructor(
                     val (user, pass) = authManager.getCredentials()
                     if (!user.isNullOrBlank() && !pass.isNullOrBlank()) {
                         // Lista Dinâmica de Backup
-                        val savedUrl = authManager.getXtreamUrl() ?: "http://flashplay.top"
-                        val serversToTry = mutableListOf<String>()
-                        serversToTry.add(savedUrl)
-                        val fallbacks = listOf("http://flashplay.top", "http://titanplayprincipal.com", "http://nobre.lat")
-                        fallbacks.forEach { if (!serversToTry.contains(it)) serversToTry.add(it) }
+                        val serversToTry = com.stpplay.android.data.ServerConfig.serversToTry(authManager.getXtreamUrl())
 
                         var updateSuccess = false
                         for (apiUrl in serversToTry) {

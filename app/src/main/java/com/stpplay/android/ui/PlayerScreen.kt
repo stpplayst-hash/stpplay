@@ -42,6 +42,7 @@ sealed class Screen(val icon: ImageVector, val label: String) {
     object Series : Screen(Icons.Default.VideoLibrary, "Séries")
     object Settings : Screen(Icons.Default.Settings, "Definições")
     object Profile : Screen(Icons.Default.Person, "Perfil")
+    object Downloads : Screen(Icons.Default.DownloadForOffline, "Downloads")
 }
 
 @Composable
@@ -167,6 +168,7 @@ fun PlayerApp() {
                         }
                         Screen.Settings -> SettingsScreen(viewModel, onNavigate = { currentScreen = it })
                         Screen.Profile -> ProfileScreen(viewModel, onNavigate = { currentScreen = it })
+                        Screen.Downloads -> DownloadsScreen(viewModel, onBack = { currentScreen = Screen.Settings }, onPlay = { viewModel.selectChannel(it) })
                     }
                 }
 
@@ -220,6 +222,7 @@ fun PlayerApp() {
                             }
                             Screen.Settings -> Box(modifier = contentModifier) { SettingsScreen(viewModel, onNavigate = { currentScreen = it }) }
                             Screen.Profile -> Box(modifier = contentModifier) { ProfileScreen(viewModel, onNavigate = { currentScreen = it }) }
+                            Screen.Downloads -> Box(modifier = contentModifier) { DownloadsScreen(viewModel, onBack = { currentScreen = Screen.Settings }, onPlay = { viewModel.selectChannel(it) }) }
                         }
                     }
                 }

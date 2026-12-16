@@ -346,7 +346,7 @@ object XtreamParser {
             connection.readTimeout = 30000 
             connection.inputStream.bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            Log.e(TAG, "Erro na requisição HTTP ($url): ${e.message}")
+            Log.e(TAG, "Erro na requisição HTTP (${url.substringAfter("action=", "?").substringBefore('&')}): ${e.message}") // sem a URL: contém usuário e senha
             null
         }
     }

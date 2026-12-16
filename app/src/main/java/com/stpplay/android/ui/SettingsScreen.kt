@@ -59,7 +59,7 @@ enum class SettingsCategory(val titleRes: Int, val icon: ImageVector) {
     SUPPORT(R.string.support_label, Icons.Default.SupportAgent)
 }
 
-private val DestructiveRed = Color(0xFFFF453A)
+internal val DestructiveRed = Color(0xFFFF453A)
 
 @Composable
 fun SettingsScreen(viewModel: PlayerViewModel, onNavigate: (Screen) -> Unit) {
@@ -142,6 +142,7 @@ fun SettingsScreen(viewModel: PlayerViewModel, onNavigate: (Screen) -> Unit) {
                         SettingsCategory.ACCOUNT -> {
                             AccountHeaderCard(userInfo) { onNavigate(Screen.Profile) }
                             AccountSettingsGroup(viewModel, isLoading, updateInterval) { showUpdateIntervalDialog = true }
+                            OfflineSettingsGroup(viewModel) { onNavigate(Screen.Downloads) }
                             DeviceSettingsGroup()
                         }
                         SettingsCategory.PLAYBACK -> PlaybackSettingsGroup(viewModel)
@@ -171,6 +172,7 @@ fun SettingsScreen(viewModel: PlayerViewModel, onNavigate: (Screen) -> Unit) {
             }
             AccountHeaderCard(userInfo) { onNavigate(Screen.Profile) }
             AccountSettingsGroup(viewModel, isLoading, updateInterval) { showUpdateIntervalDialog = true }
+            OfflineSettingsGroup(viewModel) { onNavigate(Screen.Downloads) }
             PlaybackSettingsGroup(viewModel)
             AppearanceSettingsGroup(viewModel)
             LanguageSettingsGroup(viewModel, currentLanguage) { showLanguageDialog = true }
@@ -341,6 +343,23 @@ fun AccountSettingsGroup(viewModel: PlayerViewModel, isLoading: Boolean, updateI
             else -> stringResource(R.string.set_hours_n, updateInterval)
         }
         SettingsItem(stringResource(R.string.auto_update), Icons.Default.Update, value = intervalText, onClick = onIntervalClick)
+    }
+}
+
+/** Entrada da página Downloads (oculta para quem não pode baixar e não tem nada guardado). */
+@Composable
+fun OfflineSettingsGroup(viewModel: PlayerViewModel, onOpen: () -> Unit) {
+    val block by viewModel.offlineBlock.collectAsState()
+    val items by viewModel.offlineItems.collectAsState()
+    if (block != com.stpplay.android.data.OfflinePolicy.Block.NONE && items.isEmpty()) return
+    SettingsGroup(stringResource(R.string.dl_title)) {
+        SettingsItem(
+            title = stringResource(R.string.dl_title),
+            icon = Icons.Default.DownloadForOffline,
+            subtitle = stringResource(R.string.dl_settings_subtitle),
+            value = items.size.takeIf { it > 0 }?.toString(),
+            onClick = onOpen
+        )
     }
 }
 
@@ -916,7 +935,7 @@ private fun stpFieldColors() = OutlinedTextFieldDefaults.colors(
 
 /** Diálogo no visual do app: título, conteúdo, botões à direita. */
 @Composable
-private fun StpDialog(
+internal fun StpDialog(
     title: String?,
     onDismiss: () -> Unit,
     confirm: String,

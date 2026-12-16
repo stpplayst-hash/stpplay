@@ -43,6 +43,7 @@ class PlayerViewModel @Inject constructor(
     private val parentalManager: ParentalManager,
     private val settingsManager: SettingsManager,
     private val profileManager: ProfileManager,
+    private val offline: com.stpplay.android.download.OfflineDownloads,
     @param:ApplicationContext private val context: android.content.Context
 ) : ViewModel() {
 
@@ -102,6 +103,23 @@ class PlayerViewModel @Inject constructor(
 
     /** Ordem das categorias do servidor, por tipo (Filmes, Séries, Ao vivo). */
     val categoryOrder: StateFlow<Map<com.stpplay.android.data.ContentType, List<String>>> = repository.categoryOrder()
+
+    // ---------- Downloads (assistir offline) ----------
+
+    /** Motivo do bloqueio dos downloads (NONE = pode baixar e assistir). */
+    val offlineBlock: StateFlow<com.stpplay.android.data.OfflinePolicy.Block> = offline.block
+
+    /** Downloads da conta, só os permitidos ao perfil atual (Kids não vê downloads adultos). */
+    val offlineItems: StateFlow<List<com.stpplay.android.download.OfflineItem>> =
+        combine(offline.items, contentSafety) { items, safety -> items.filter { safety.allows(it.channel) } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun startDownload(channel: Channel, seriesName: String? = null) = offline.start(channel, seriesName)
+    suspend fun checkDownload(channel: Channel) = offline.check(channel)
+    fun removeDownload(id: String) = offline.remove(id)
+    fun retryDownload(item: com.stpplay.android.download.OfflineItem) = offline.retry(item)
+    fun mediaItemFor(channel: Channel): androidx.media3.common.MediaItem = offline.mediaItemFor(channel)
+    fun playerDataSource(upstream: androidx.media3.datasource.DataSource.Factory) = offline.playerDataSource(upstream)
 
     // Fluxos para a Home (Limitados para economizar memória e CPU em TVs)
     val homeMovies: StateFlow<List<Channel>> = combine(
@@ -564,6 +582,7 @@ class PlayerViewModel @Inject constructor(
     fun logout() {
         viewModelScope.launch {
             authManager.clearAll()
+            offline.refreshAccess() // sem conta: downloads bloqueados (ficam guardados)
             repository.clearPlaylist()
             _userInfo.value = null
             _selectedChannel.value = null
@@ -663,6 +682,9 @@ class PlayerViewModel @Inject constructor(
                     // Validação de Expiração
                     if (isSubscriptionExpired(info)) {
                         _error.value = AppError.SubscriptionExpired
+                        // Guarda a resposta do servidor: os downloads ficam bloqueados
+                        authManager.saveUserInfo(info)
+                        offline.onServerConfirmedAccount()
                         repository.clearPlaylist()
                         _isLoading.value = false
                         _isAutoLoggingIn.value = false
@@ -675,6 +697,7 @@ class PlayerViewModel @Inject constructor(
                         authManager.saveXtreamUrl(apiUrl) // Salva o servidor "vencedor"
                         _userInfo.value = info
                         info.let { authManager.saveUserInfo(it) }
+                        offline.onServerConfirmedAccount() // renovada: downloads voltam a abrir
                         if (save) authManager.saveCredentials(creds.user, creds.pass)
                         
                         success = true
@@ -847,7 +870,7 @@ class PlayerViewModel @Inject constructor(
                 connection.connectTimeout = 2000
                 connection.connect()
                 connection.disconnect()
-                android.util.Log.d("STP_PREWARM", "Conexão pré-aquecida para: $streamUrl")
+                android.util.Log.d("STP_PREWARM", "Conexão pré-aquecida") // sem a URL: ela contém usuário e senha
             } catch (e: Exception) {
                 // Silencioso
             }
@@ -1196,6 +1219,7 @@ class PlayerViewModel @Inject constructor(
                 val (list, info) = repository.loadXtreamPlaylist(PlaylistCredentials("API", user, pass, defaultServerUrl))
                 if (info != null) {
                     authManager.saveUserInfo(info)
+                    offline.onServerConfirmedAccount()
                     _userInfo.value = info
                     if (isSubscriptionExpired(info)) {
                         _error.value = AppError.NotRenewedYet(info.expiryDate)

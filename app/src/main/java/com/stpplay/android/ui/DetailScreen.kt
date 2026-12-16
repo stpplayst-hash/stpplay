@@ -77,6 +77,32 @@ fun ContentDetailScreen(
     val context = LocalContext.current
 
     val allChannels by viewModel.channels.collectAsState()
+
+    // Downloads: só para filmes/episódios e assinaturas pagas em dia
+    val offlineItems by viewModel.offlineItems.collectAsState()
+    val offlineBlock by viewModel.offlineBlock.collectAsState()
+    val canDownload = offlineBlock == com.stpplay.android.data.OfflinePolicy.Block.NONE
+    // Versões do mesmo filme em outras qualidades (ex.: "[SD]"), para escolher no download
+    val safeAll by viewModel.safeChannels.collectAsState()
+    val movieVariants by produceState(listOf(channel), channel, safeAll) {
+        value = if (channel.type == ContentType.MOVIE) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            com.stpplay.android.data.QualityVariants.variantsOf(channel, safeAll)
+        } else listOf(channel)
+    }
+    // Baixado em qualquer qualidade conta como baixado
+    val movieDownload = offlineItems.find { item -> movieVariants.any { com.stpplay.android.download.OfflineDownloads.idFor(it) == item.id } }
+    val showMovieDownload = channel.type == ContentType.MOVIE && channel.streamId != null && (canDownload || movieDownload != null)
+    var downloadToDelete by remember { mutableStateOf<com.stpplay.android.download.OfflineItem?>(null) }
+    var downloadToConfirm by remember { mutableStateOf<Channel?>(null) }
+    val downloadStarted = stringResource(R.string.dl_started)
+    val onDownloadClick: (Channel, com.stpplay.android.download.OfflineItem?) -> Unit = { target, item ->
+        when {
+            item == null -> if (canDownload) downloadToConfirm = target // mostra o tamanho antes
+
+            item.isFailed -> viewModel.retryDownload(item)
+            else -> downloadToDelete = item // baixado: apagar; em andamento: cancelar
+        }
+    }
     val episodesWithProgress by viewModel.episodesWithProgress.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val episodesFailed by viewModel.episodesFailed.collectAsState()
@@ -208,6 +234,10 @@ fun ContentDetailScreen(
                                 HeroButton(text = stringResource(R.string.my_list), icon = if (isFavorite) Icons.Default.Check else Icons.Default.Add, primary = false, isTv = layout.isTv, onClick = { viewModel.toggleFavorite(channel.streamId) })
                             }
                             openTrailer?.let { HeroButton(text = stringResource(R.string.trailer_label), icon = Icons.Outlined.Movie, primary = false, isTv = layout.isTv, onClick = it) }
+                            if (showMovieDownload) {
+                                val (label, icon) = downloadButtonState(movieDownload)
+                                HeroButton(text = label, icon = icon, primary = false, isTv = layout.isTv, onClick = { onDownloadClick(channel, movieDownload) })
+                            }
                         }
                     }
                 }
@@ -226,6 +256,10 @@ fun ContentDetailScreen(
                             DetailTextAction(if (isFavorite) Icons.Default.Check else Icons.Default.Add, stringResource(R.string.my_list)) { viewModel.toggleFavorite(channel.streamId) }
                         }
                         openTrailer?.let { DetailTextAction(Icons.Outlined.Movie, stringResource(R.string.trailer_label), it) }
+                        if (showMovieDownload) {
+                            val (label, icon) = downloadButtonState(movieDownload)
+                            DetailTextAction(icon, label) { onDownloadClick(channel, movieDownload) }
+                        }
                     }
                 }
             }
@@ -268,7 +302,13 @@ fun ContentDetailScreen(
                     } else {
                         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             eps.forEachIndexed { i, ep ->
-                                EpisodeRowPhone(ep, i + 1, channel.logo, isNext = ep == nextEpisode) { onPlay(ep.channel) }
+                                val epDownload = offlineItems.find { it.id == com.stpplay.android.download.OfflineDownloads.idFor(ep.channel) }
+                                EpisodeRowPhone(
+                                    ep, i + 1, channel.logo, isNext = ep == nextEpisode,
+                                    download = epDownload,
+                                    showDownload = canDownload || epDownload != null,
+                                    onDownloadClick = { onDownloadClick(ep.channel, epDownload) }
+                                ) { onPlay(ep.channel) }
                             }
                         }
                     }
@@ -318,6 +358,28 @@ fun ContentDetailScreen(
             Spacer(Modifier.height(if (isWide) 48.dp else 40.dp))
             if (!isWide) Spacer(Modifier.navigationBarsPadding())
         }
+    }
+
+    downloadToConfirm?.let { target ->
+        DownloadConfirmDialog(
+            variants = if (target.type == ContentType.MOVIE) movieVariants else listOf(target),
+            initial = target,
+            viewModel = viewModel,
+            onConfirm = { chosen ->
+                viewModel.startDownload(chosen, if (chosen.type == ContentType.SERIES) channel.name else null)
+                android.widget.Toast.makeText(context, downloadStarted, android.widget.Toast.LENGTH_SHORT).show()
+                downloadToConfirm = null
+            },
+            onDismiss = { downloadToConfirm = null }
+        )
+    }
+
+    downloadToDelete?.let { item ->
+        DownloadDeleteDialog(
+            item = item,
+            onConfirm = { viewModel.removeDownload(item.id); downloadToDelete = null },
+            onDismiss = { downloadToDelete = null }
+        )
     }
 }
 
@@ -457,7 +519,16 @@ private fun DetailIconButton(icon: ImageVector, label: String, onClick: () -> Un
 
 /** Episódio no celular: miniatura 16:9 com progresso, número, nome e duração. */
 @Composable
-private fun EpisodeRowPhone(ep: ChannelWithProgress, number: Int, seriesLogo: String?, isNext: Boolean, onClick: () -> Unit) {
+private fun EpisodeRowPhone(
+    ep: ChannelWithProgress,
+    number: Int,
+    seriesLogo: String?,
+    isNext: Boolean,
+    download: com.stpplay.android.download.OfflineItem? = null,
+    showDownload: Boolean = false,
+    onDownloadClick: () -> Unit = {},
+    onClick: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -472,6 +543,26 @@ private fun EpisodeRowPhone(ep: ChannelWithProgress, number: Int, seriesLogo: St
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("$number. ${episodeTitle(ep.channel.name, number)}", style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             formatDuration(ep.channel.duration)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LiveMuted) }
+            if (download != null && !download.isDone) {
+                Text(downloadButtonState(download).first, style = MaterialTheme.typography.labelSmall, color = if (download.isFailed) DestructiveRed else MaterialTheme.colorScheme.primary)
+            }
+        }
+        if (showDownload) {
+            val (label, icon) = downloadButtonState(download)
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDownloadClick, onClickLabel = label),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = if (download == null) stringResource(R.string.dl_download_episode) else label,
+                    tint = if (download?.isDone == true) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     }
 }

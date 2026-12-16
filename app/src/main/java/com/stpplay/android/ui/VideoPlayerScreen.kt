@@ -106,7 +106,10 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
     val decodingMode by viewModel.decodingMode.collectAsState()
     val customUA by viewModel.customUserAgent.collectAsState()
 
-    val player = remember(bufferSize, decodingMode, customUA) {
+    // Downloads só tocam enquanto a assinatura permitir (muda = player recriado)
+    val offlineBlock by viewModel.offlineBlock.collectAsState()
+
+    val player = remember(bufferSize, decodingMode, customUA, offlineBlock) {
         val userAgent = if (customUA.isNullOrBlank()) "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" else customUA
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -114,7 +117,8 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
             .setReadTimeoutMs(20000)
             .setUserAgent(userAgent!!)
             
-        val mediaSourceFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(httpDataSourceFactory)
+        // Lê do download quando existe; senão, do servidor
+        val mediaSourceFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(viewModel.playerDataSource(httpDataSourceFactory))
         
         // BUFFER CONFIG OTIMIZADA PARA REPRODUÇÃO INSTANTÂNEA
         val minBuffer = if (bufferSize == 0) 15000 else 35000
@@ -152,7 +156,7 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
     LaunchedEffect(player, channel.streamId) {
         viewModel.loadQuickList(channel)
         if (channel.type == ContentType.LIVE) channel.streamId?.let { viewModel.loadEpg(it) }
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(channel.url)))
+        player.setMediaItem(viewModel.mediaItemFor(channel))
         player.prepare()
         player.playWhenReady = true
     }
@@ -259,7 +263,7 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                     if (channel.type == ContentType.SERIES) { 
                         val next = viewModel.playNextEpisode()
                         if (next != null) { 
-                            player.setMediaItem(MediaItem.fromUri(Uri.parse(next.url)))
+                            player.setMediaItem(viewModel.mediaItemFor(next))
                             player.prepare()
                             player.play() 
                         } else onBack() 

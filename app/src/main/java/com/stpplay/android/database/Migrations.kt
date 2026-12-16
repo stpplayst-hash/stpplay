@@ -44,6 +44,19 @@ val MIGRATION_12_13 = object : Migration(12, 13) {
     }
 }
 
+/**
+ * 13 → 14: remove a tabela de busca `channels_fts` (FTS4). A pesquisa passou a ser feita em memória,
+ * sem acentos e por trechos de palavra, e a tabela só custava tempo: era preenchida a cada
+ * atualização da lista (dezenas de milhares de linhas) e nunca lida. O DROP também apaga as
+ * tabelas internas do FTS (_content, _segments, _segdir, _docsize, _stat).
+ */
+val MIGRATION_13_14 = object : Migration(13, 14) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS `channels_fts`")
+    }
+}
+
 val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_12_13,
+    MIGRATION_13_14,
 )

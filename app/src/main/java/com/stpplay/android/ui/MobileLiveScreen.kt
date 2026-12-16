@@ -42,28 +42,18 @@ fun MobileLiveScreen(
     val currentProfile by viewModel.currentProfile.collectAsState()
     val isKids = currentProfile?.isKids == true
 
-    // Mesmos filtros de antes: perfil infantil, palavras bloqueadas e categorias com PIN
-    val liveChannels = remember(allChannels, keywords, isKids, lockedCategories, shouldHideLocked) {
-        val kidsWhitelist = listOf("Animação", "Infantil", "Kids", "Criança", "Desenho", "Biblic", "Bíblic", "Caminho da Fé", "Gospel")
-        allChannels.asSequence()
-            .filter { it.type == ContentType.LIVE }
-            .filter { ch ->
-                val group = ch.group?.trim() ?: ""
-                when {
-                    isKids -> kidsWhitelist.any { group.contains(it, ignoreCase = true) }
-                    shouldHideLocked -> keywords.none { group.contains(it, ignoreCase = true) } && !lockedCategories.contains(group)
-                    else -> true
-                }
-            }
-            .toList()
-    }
+    // Regra única de proteção (Kids, palavras-chave, bloqueados) vem pronta do ViewModel
+    val safeChannels by viewModel.safeChannels.collectAsState()
+    val liveChannels = remember(safeChannels) { safeChannels.filter { it.type == ContentType.LIVE } }
 
-    val groups = remember(liveChannels, favorites, recent) {
+    val categoryOrder by viewModel.categoryOrder.collectAsState()
+    val serverOrder = categoryOrder[ContentType.LIVE].orEmpty()
+    val groups = remember(liveChannels, favorites, recent, serverOrder) {
         buildList {
             add(LIVE_GROUP_ALL)
             if (liveChannels.any { favorites.contains(it.streamId) }) add(LIVE_GROUP_FAVORITES)
             if (recent.isNotEmpty()) add(LIVE_GROUP_RECENT)
-            addAll(sortLiveGroups(liveChannels.mapNotNull { it.group?.trim() }))
+            addAll(sortLiveGroups(liveChannels.mapNotNull { it.group?.trim() }, serverOrder))
         }
     }
 

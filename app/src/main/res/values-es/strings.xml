@@ -344,4 +344,16 @@
     <string name="profile_delete_title">¿Eliminar “%1$s”?</string>
     <string name="profile_delete_text">También se eliminarán los favoritos, el historial, el progreso de “seguir viendo” y los recordatorios de este perfil. No se puede deshacer.</string>
     <string name="profile_empty_text">Crea un perfil para cada persona de la casa. Los perfiles Kids solo muestran contenido infantil.</string>
+    <string name="err_fill_m3u">Completa el nombre y la URL de la lista.</string>
+    <string name="err_invalid_m3u">URL no válida o lista vacía.</string>
+    <string name="err_m3u_retrying">Fallo de conexión. Reintentando (%1$d/%2$d)…</string>
+    <string name="err_m3u_failed">No se pudo cargar la lista M3U tras varios intentos.</string>
+    <string name="err_wrong_credentials">Usuario o contraseña incorrectos.</string>
+    <string name="err_wrong_or_unavailable">Usuario o contraseña incorrectos (o servidor no disponible). Revisa los datos e inténtalo de nuevo.</string>
+    <string name="err_no_connection">No se pudo conectar con el servidor. Revisa tu conexión a internet.</string>
+    <string name="err_subscription_expired">Tu suscripción ha vencido. Contacta con tu proveedor para renovarla.</string>
+    <string name="err_not_renewed">La suscripción (vencida el %1$s) aún no se ha renovado en el servidor.</string>
+    <string name="err_server_unreachable">No se pudo contactar con el servidor. Inténtalo de nuevo.</string>
+    <string name="err_verify_failed">No se pudo comprobar la suscripción. Inténtalo de nuevo.</string>
+    <string name="err_episodes">No se pudieron cargar los episodios.</string>
 </resources>

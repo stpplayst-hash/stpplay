@@ -23,9 +23,16 @@ object XtreamParser {
         coerceInputValues = true
     }
 
-    suspend fun loadFromXtream(creds: PlaylistCredentials): Pair<List<Channel>, UserInfo?> = withContext(Dispatchers.IO) {
+    /** Resultado da carga: itens, dados da conta e a ordem das categorias como o painel entrega. */
+    data class XtreamLoad(
+        val channels: List<Channel>,
+        val userInfo: UserInfo?,
+        val categoryOrder: Map<ContentType, List<String>> = emptyMap()
+    )
+
+    suspend fun loadFromXtream(creds: PlaylistCredentials): XtreamLoad = withContext(Dispatchers.IO) {
         val sanitizedCreds = sanitize(creds)
-        val userInfo = fetchUserInfo(sanitizedCreds) ?: return@withContext Pair(emptyList(), null)
+        val userInfo = fetchUserInfo(sanitizedCreds) ?: return@withContext XtreamLoad(emptyList(), null)
 
         coroutineScope {
             // Buscamos todas as categorias em paralelo
@@ -84,7 +91,16 @@ object XtreamParser {
             val total = live + finalMovies + finalSeries
             
             Log.d(TAG, "Total Real no Banco: ${total.size}")
-            Pair(total, userInfo)
+            // Os mapas de categorias preservam a ordem do servidor (LinkedHashMap)
+            XtreamLoad(
+                total,
+                userInfo,
+                mapOf(
+                    ContentType.LIVE to liveCats.values.toList(),
+                    ContentType.MOVIE to movieCats.values.toList(),
+                    ContentType.SERIES to seriesCats.values.toList()
+                )
+            )
         }
     }
 
@@ -197,6 +213,21 @@ object XtreamParser {
             if (attempt < attempts) delay(1000L * attempt)
         }
         return null
+    }
+
+    /** Só a ordem das categorias (sem baixar os itens), para quem ainda não a tem guardada. */
+    suspend fun fetchCategoryOrder(creds: PlaylistCredentials): Map<ContentType, List<String>> = withContext(Dispatchers.IO) {
+        val c = sanitize(creds)
+        coroutineScope {
+            val live = async { fetchCategories(c, "get_live_categories") }
+            val movies = async { fetchCategories(c, "get_vod_categories") }
+            val series = async { fetchCategories(c, "get_series_categories") }
+            mapOf(
+                ContentType.LIVE to live.await().values.toList(),
+                ContentType.MOVIE to movies.await().values.toList(),
+                ContentType.SERIES to series.await().values.toList()
+            )
+        }
     }
 
     @OptIn(ExperimentalSerializationApi::class)

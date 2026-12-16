@@ -44,7 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
-import java.text.Normalizer
+import com.stpplay.android.data.SearchText
 
 private enum class SearchFilter { ALL, LIVE, MOVIES, SERIES }
 
@@ -56,24 +56,6 @@ private data class SearchResults(
     val total get() = live.size + movies.size + series.size
 }
 
-private val diacritics = Regex("\\p{Mn}+")
-
-/** Minúsculas e sem acentos: "Ação" encontra "acao". */
-private fun normalizeForSearch(s: String): String =
-    diacritics.replace(Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD), "")
-
-/** 0 = começa com a busca, 1 = uma palavra começa com ela, 2 = contém, -1 = não bate. */
-private fun matchRank(name: String, q: String): Int {
-    val n = normalizeForSearch(name)
-    val i = n.indexOf(q)
-    return when {
-        i < 0 -> -1
-        i == 0 -> 0
-        !n[i - 1].isLetterOrDigit() -> 1
-        else -> 2
-    }
-}
-
 @Composable
 fun SearchScreen(
     viewModel: PlayerViewModel,
@@ -82,13 +64,9 @@ fun SearchScreen(
     onShowDetail: (Channel) -> Unit
 ) {
     val layout = adaptiveLayout()
-    val channels by viewModel.channels.collectAsState()
     val lockedCategories by viewModel.lockedCategories.collectAsState()
     val shouldHideLocked by viewModel.shouldHideLockedCategories.collectAsState()
-    val keywords by viewModel.keywordFilters.collectAsState()
-    val currentProfile by viewModel.currentProfile.collectAsState()
     val recentSearches by viewModel.recentSearches.collectAsState(initial = emptyList())
-    val isKids = currentProfile?.isKids == true
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(SearchFilter.ALL) }
@@ -99,25 +77,16 @@ fun SearchScreen(
     var pendingChannel by remember { mutableStateOf<Channel?>(null) }
     var parentalAction by remember { mutableStateOf<((Channel) -> Unit)?>(null) }
 
-    // Mesmos filtros das outras telas: perfil infantil, palavras bloqueadas e categorias ocultas
-    val safeChannels = remember(channels, isKids, keywords, lockedCategories, shouldHideLocked) {
-        channels.filter { ch ->
-            val group = ch.group?.trim() ?: ""
-            when {
-                isKids -> Channel.isKidsContent(ch)
-                shouldHideLocked -> keywords.none { group.contains(it, ignoreCase = true) } && !lockedCategories.contains(group)
-                else -> true
-            }
-        }
-    }
+    // Regra única de proteção (Kids, palavras-chave, bloqueados) vem pronta do ViewModel
+    val searchIndex by viewModel.searchIndex.collectAsState()
 
     // Busca fora da thread principal, com uma pequena pausa entre as teclas
-    val results by produceState(SearchResults(), safeChannels, searchQuery) {
-        val q = normalizeForSearch(searchQuery.trim())
+    val results by produceState(SearchResults(), searchIndex, searchQuery) {
+        val q = SearchText.normalize(searchQuery.trim())
         if (q.isEmpty()) { value = SearchResults(); return@produceState }
         delay(220)
         value = withContext(Dispatchers.Default) {
-            val ranked = safeChannels.mapNotNull { ch -> matchRank(ch.name, q).takeIf { it >= 0 }?.let { ch to it } }
+            val ranked = searchIndex.mapNotNull { e -> SearchText.rank(e.normalizedName, q).takeIf { it >= 0 }?.let { e.channel to it } }
                 .sortedWith(compareBy<Pair<Channel, Int>> { it.second }.thenBy { it.first.name.length })
                 .map { it.first }
             SearchResults(

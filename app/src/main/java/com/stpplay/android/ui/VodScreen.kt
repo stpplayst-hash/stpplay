@@ -86,11 +86,14 @@ fun TvVodScreen(
     val lockedCategories by viewModel.lockedCategories.collectAsState()
     val posterSizeMultiplier by viewModel.posterSize.collectAsState()
 
-    val groups = remember(safeItems, type) {
+    val categoryOrder by viewModel.categoryOrder.collectAsState()
+    // Categorias na mesma ordem do servidor (Filmes e Séries)
+    val serverOrder = categoryOrder[type].orEmpty()
+    val groups = remember(safeItems, type, serverOrder) {
         buildList {
             add(LIVE_GROUP_ALL)
             add(LIVE_GROUP_FAVORITES)
-            addAll(sortVodGroups(safeItems, type))
+            addAll(sortVodGroups(safeItems, type, serverOrder))
         }
     }
     val groupCounts = remember(safeItems) { safeItems.groupingBy { it.group?.trim() }.eachCount() }

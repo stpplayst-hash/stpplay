@@ -344,4 +344,16 @@
     <string name="profile_delete_title">Apagar “%1$s”?</string>
     <string name="profile_delete_text">Os favoritos, o histórico, o progresso de “continuar assistindo” e os lembretes deste perfil também serão apagados. Não dá para desfazer.</string>
     <string name="profile_empty_text">Crie um perfil para cada pessoa da casa. Perfis Kids mostram só conteúdo infantil.</string>
+    <string name="err_fill_m3u">Preencha o nome e a URL da lista.</string>
+    <string name="err_invalid_m3u">URL inválida ou lista vazia.</string>
+    <string name="err_m3u_retrying">Falha na conexão. Tentando de novo (%1$d/%2$d)…</string>
+    <string name="err_m3u_failed">Não foi possível carregar a lista M3U depois de várias tentativas.</string>
+    <string name="err_wrong_credentials">Usuário ou senha incorretos.</string>
+    <string name="err_wrong_or_unavailable">Usuário ou senha incorretos (ou servidor indisponível). Confira os dados e tente de novo.</string>
+    <string name="err_no_connection">Não foi possível conectar ao servidor. Verifique a sua internet.</string>
+    <string name="err_subscription_expired">A sua assinatura venceu. Fale com o seu fornecedor para renovar.</string>
+    <string name="err_not_renewed">A assinatura (vencida em %1$s) ainda não foi renovada no servidor.</string>
+    <string name="err_server_unreachable">Não foi possível falar com o servidor. Tente de novo.</string>
+    <string name="err_verify_failed">Não foi possível verificar a assinatura. Tente de novo.</string>
+    <string name="err_episodes">Não foi possível carregar os episódios.</string>
 </resources>

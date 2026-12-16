@@ -57,4 +57,24 @@ class MigrationTest {
         }
         db.close()
     }
+
+    @Test
+    fun migrate13To14_dropsSearchTableAndKeepsData() {
+        helper.createDatabase(dbName, 13).apply {
+            execSQL("INSERT INTO channels_fts (streamId, name) VALUES ('1', 'Globo')")
+            execSQL("INSERT INTO profiles (id, name, iconResId, isKids) VALUES ('p1', 'Ana', 2, 0)")
+            execSQL("INSERT INTO favorites (streamId, profileId) VALUES ('1', 'p1')")
+            close()
+        }
+
+        // Esquema resultante = o que o Room espera na v14 (sem a tabela FTS)
+        helper.runMigrationsAndValidate(dbName, 14, true, MIGRATION_13_14).apply {
+            query("SELECT name FROM sqlite_master WHERE name LIKE 'channels_fts%'").use { c ->
+                assertEquals(0, c.count)
+            }
+            query("SELECT name FROM profiles WHERE id = 'p1'").use { c -> assertEquals(1, c.count) }
+            query("SELECT * FROM favorites WHERE profileId = 'p1'").use { c -> assertEquals(1, c.count) }
+            close()
+        }
+    }
 }

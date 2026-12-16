@@ -344,4 +344,16 @@
     <string name="profile_delete_title">Delete “%1$s”?</string>
     <string name="profile_delete_text">This profile’s favorites, history, “continue watching” progress and reminders will also be deleted. This can’t be undone.</string>
     <string name="profile_empty_text">Create a profile for each person at home. Kids profiles only show children’s content.</string>
+    <string name="err_fill_m3u">Enter the list name and URL.</string>
+    <string name="err_invalid_m3u">Invalid URL or empty list.</string>
+    <string name="err_m3u_retrying">Connection failed. Retrying (%1$d/%2$d)…</string>
+    <string name="err_m3u_failed">Could not load the M3U list after several attempts.</string>
+    <string name="err_wrong_credentials">Incorrect username or password.</string>
+    <string name="err_wrong_or_unavailable">Incorrect username or password (or server unavailable). Check your details and try again.</string>
+    <string name="err_no_connection">Could not reach the server. Check your internet connection.</string>
+    <string name="err_subscription_expired">Your subscription has expired. Contact your provider to renew.</string>
+    <string name="err_not_renewed">The subscription (expired on %1$s) has not been renewed on the server yet.</string>
+    <string name="err_server_unreachable">Could not reach the server. Please try again.</string>
+    <string name="err_verify_failed">Could not check the subscription. Please try again.</string>
+    <string name="err_episodes">Could not load the episodes.</string>
 </resources>

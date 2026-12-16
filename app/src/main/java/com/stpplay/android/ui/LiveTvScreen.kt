@@ -74,14 +74,18 @@ fun TvLiveTvScreen(
     val shouldHideLocked by viewModel.shouldHideLockedCategories.collectAsState()
     val activeReminders by viewModel.activeReminders.collectAsState()
     val recentLiveChannels by viewModel.recentLiveChannels.collectAsState()
-    val liveCategories by viewModel.liveCategories.collectAsState()
+    val categoryOrder by viewModel.categoryOrder.collectAsState()
+    val serverOrder = categoryOrder[com.stpplay.android.data.ContentType.LIVE].orEmpty()
     val favoriteChannels by viewModel.favoriteChannels.collectAsState()
 
-    val allGroups = remember(liveCategories, lockedCategories, shouldHideLocked, recentLiveChannels, favoriteChannels) {
+    // Regra única de proteção: só aparecem categorias que têm algum canal permitido ao perfil
+    val safeChannels by viewModel.safeChannels.collectAsState()
+    val channels = remember(safeChannels) { safeChannels.filter { it.type == com.stpplay.android.data.ContentType.LIVE } }
+    val allGroups = remember(channels, recentLiveChannels, favoriteChannels, serverOrder) {
         buildList {
             if (recentLiveChannels.isNotEmpty()) add(LIVE_GROUP_RECENT)
-            if (favoriteChannels.isNotEmpty()) add(LIVE_GROUP_FAVORITES)
-            addAll(sortLiveGroups(liveCategories.filter { !shouldHideLocked || !lockedCategories.contains(it.trim()) }))
+            if (favoriteChannels.any { it.type == com.stpplay.android.data.ContentType.LIVE }) add(LIVE_GROUP_FAVORITES)
+            addAll(sortLiveGroups(channels.mapNotNull { it.group?.trim()?.takeIf { g -> g.isNotEmpty() } }, serverOrder))
         }
     }
     val recentLabel = stringResource(R.string.recent_category)
@@ -102,12 +106,11 @@ fun TvLiveTvScreen(
         }
     }
 
-    val channels by viewModel.channels.collectAsState()
     val groupChannels = remember(channels, selectedGroup, recentLiveChannels, favoriteChannels) {
         when (selectedGroup) {
             LIVE_GROUP_RECENT -> recentLiveChannels
-            LIVE_GROUP_FAVORITES -> favoriteChannels
-            else -> channels.filter { it.group == selectedGroup }
+            LIVE_GROUP_FAVORITES -> favoriteChannels.filter { it.type == com.stpplay.android.data.ContentType.LIVE }
+            else -> channels.filter { it.group?.trim() == selectedGroup }
         }
     }
     val filteredChannels = remember(groupChannels, channelSearch) {

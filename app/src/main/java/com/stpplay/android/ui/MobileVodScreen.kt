@@ -43,11 +43,14 @@ fun MobileVodScreen(
     val items = rememberSafeVod(viewModel, type)
     val lockedCategories by viewModel.lockedCategories.collectAsState()
 
-    val groups = remember(items, favorites) {
+    val categoryOrder by viewModel.categoryOrder.collectAsState()
+    // Categorias na mesma ordem do servidor (Filmes e Séries)
+    val serverOrder = categoryOrder[type].orEmpty()
+    val groups = remember(items, favorites, serverOrder) {
         buildList {
             add(LIVE_GROUP_ALL)
             if (items.any { favorites.contains(it.streamId) }) add(LIVE_GROUP_FAVORITES)
-            addAll(sortVodGroups(items, type))
+            addAll(sortVodGroups(items, type, serverOrder))
         }
     }
 

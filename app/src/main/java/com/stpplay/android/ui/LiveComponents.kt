@@ -67,7 +67,23 @@ internal fun liveGroupIcon(group: String): ImageVector? = when (group) {
 }
 
 /** Ordena as categorias do servidor: as mais procuradas primeiro, depois em ordem alfabética. */
-internal fun sortLiveGroups(groups: Collection<String>): List<String> {
+/**
+ * Categorias na ordem do servidor ([serverOrder], como o painel entrega). As que o servidor
+ * não listou vão para o fim, em ordem alfabética. Usada em Ao vivo, Filmes e Séries.
+ */
+internal fun orderByServer(groups: Sequence<String>, serverOrder: List<String>): List<String> {
+    val position = serverOrder.withIndex().associate { (i, name) -> name.trim() to i }
+    return groups
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .sortedWith(compareBy<String> { position[it] ?: Int.MAX_VALUE }.thenBy { it })
+        .toList()
+}
+
+/** Ordem do servidor quando existir; sem ela (ex.: lista M3U), as mais procuradas primeiro e depois alfabética. */
+internal fun sortLiveGroups(groups: Collection<String>, serverOrder: List<String> = emptyList()): List<String> {
+    if (serverOrder.isNotEmpty()) return orderByServer(groups.asSequence(), serverOrder)
     val priority = listOf("jogos do dia", "infantil", "globo sudeste", "record", "portugal", "portugal esportes", "hbo", "filmes e series")
     return groups.asSequence()
         .filter { it.isNotBlank() }

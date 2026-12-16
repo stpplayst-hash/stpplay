@@ -57,28 +57,6 @@ fun GlassySurface(
 }
 
 @Composable
-fun SkeletonBox(
-    modifier: Modifier = Modifier,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(8.dp)
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 0.7f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alpha"
-    )
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(StpSurfaceHigh.copy(alpha = alpha))
-    )
-}
-
-@Composable
 fun KenBurnsBackdrop(
     imageUrl: String?,
     modifier: Modifier = Modifier

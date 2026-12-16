@@ -12,6 +12,8 @@ import com.stpplay.android.data.UserInfo
 import com.stpplay.android.database.EpgProgramEntity
 import com.stpplay.android.database.ProfileEntity
 import com.stpplay.android.database.ReminderEntity
+import com.stpplay.android.data.ContentSafety
+import com.stpplay.android.data.AppError
 import com.stpplay.android.database.SearchHistoryEntity
 import com.stpplay.android.repository.PlaylistRepository
 import com.stpplay.android.worker.ReminderReceiver
@@ -63,21 +65,54 @@ class PlayerViewModel @Inject constructor(
     // Agora o Flow principal de canais é limitado para não estourar memória
     val channels: StateFlow<List<Channel>> = _channels.asStateFlow()
 
+    /** Regra única de proteção (perfil Kids, palavras-chave, categorias bloqueadas). */
+    val contentSafety: StateFlow<ContentSafety> = combine(
+        profileManager.currentProfile,
+        parentalManager.lockedCategories,
+        parentalManager.keywordFilters,
+        parentalManager.shouldHideLockedCategories
+    ) { profile, locked, keywords, hide ->
+        ContentSafety(profile?.isKids == true, keywords, locked, hide)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        // Valor inicial já com as regras atuais: nunca há um instante "sem filtro"
+        ContentSafety(
+            profileManager.currentProfile.value?.isKids == true,
+            parentalManager.keywordFilters.value,
+            parentalManager.lockedCategories.value,
+            parentalManager.shouldHideLockedCategories.value
+        )
+    )
+
+    /** Todos os canais/títulos que o perfil atual pode ver. As telas usam esta lista, não [channels]. */
+    val safeChannels: StateFlow<List<Channel>> = combine(_channels, contentSafety) { list, safety ->
+        list.filter(safety::allows)
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * Índice da pesquisa: nomes já sem acentos, calculados uma vez por lista (dezenas de milhares
+     * de itens). Só existe enquanto a tela de pesquisa está aberta (+1 min), para poupar memória.
+     */
+    val searchIndex: StateFlow<List<com.stpplay.android.data.SearchEntry>> = safeChannels
+        .map { list -> list.map { com.stpplay.android.data.SearchEntry(it, com.stpplay.android.data.SearchText.normalize(it.name)) } }
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(60_000), emptyList())
+
+    /** Ordem das categorias do servidor, por tipo (Filmes, Séries, Ao vivo). */
+    val categoryOrder: StateFlow<Map<com.stpplay.android.data.ContentType, List<String>>> = repository.categoryOrder()
+
     // Fluxos para a Home (Limitados para economizar memória e CPU em TVs)
-    val homeMovies: StateFlow<List<Channel>> = repository.getChannelsByTypeLimited(com.stpplay.android.data.ContentType.MOVIE, 100)
-        .map { list -> list.filter { isSafeContent(it) } }
+    val homeMovies: StateFlow<List<Channel>> = combine(
+        repository.getChannelsByTypeLimited(com.stpplay.android.data.ContentType.MOVIE, 100), contentSafety
+    ) { list, safety -> list.filter { isSafeContent(it) && safety.allows(it) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val homeSeries: StateFlow<List<Channel>> = repository.getChannelsByTypeLimited(com.stpplay.android.data.ContentType.SERIES, 100)
-        .map { list -> list.filter { isSafeContent(it) } }
+    val homeSeries: StateFlow<List<Channel>> = combine(
+        repository.getChannelsByTypeLimited(com.stpplay.android.data.ContentType.SERIES, 100), contentSafety
+    ) { list, safety -> list.filter { isSafeContent(it) && safety.allows(it) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    private val _searchResults = MutableStateFlow<List<Channel>>(emptyList())
-    val searchResults: StateFlow<List<Channel>> = _searchResults.asStateFlow()
-
-    fun searchPaging(query: String): Flow<PagingData<Channel>> {
-        return repository.searchChannelsPaging(query).cachedIn(viewModelScope)
-    }
 
     private val _lastFocusedStreamId = MutableStateFlow<String?>(null)
     val lastFocusedStreamId: StateFlow<String?> = _lastFocusedStreamId.asStateFlow()
@@ -88,20 +123,6 @@ class PlayerViewModel @Inject constructor(
 
     fun getEpgProgramsInRange(startTime: Long, endTime: Long): Flow<List<EpgProgramEntity>> =
         repository.getEpgProgramsInRange(startTime, endTime)
-
-    // Cada busca substitui a anterior: sem isso, cada letra digitada deixava um Flow do Room ativo.
-    private var searchJob: Job? = null
-
-    fun search(query: String) {
-        searchJob?.cancel()
-        if (query.length < 2) {
-            _searchResults.value = emptyList()
-            return
-        }
-        searchJob = viewModelScope.launch {
-            repository.searchChannels(query).collect { _searchResults.value = it }
-        }
-    }
 
     private val _selectedChannel = MutableStateFlow<Channel?>(null)
     val selectedChannel: StateFlow<Channel?> = _selectedChannel.asStateFlow()
@@ -123,8 +144,13 @@ class PlayerViewModel @Inject constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    private val _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+    private val _error = MutableStateFlow<AppError?>(null)
+    /** Último erro para o usuário (login, assinatura, lista). O texto fica na tela, no idioma do app. */
+    val error: StateFlow<AppError?> = _error.asStateFlow()
+
+    /** Falha ao carregar os episódios da série aberta (mostrada na tela de detalhes, com "Tentar novamente"). */
+    private val _episodesFailed = MutableStateFlow(false)
+    val episodesFailed: StateFlow<Boolean> = _episodesFailed.asStateFlow()
 
     private val _isAutoLoggingIn = MutableStateFlow(false)
     val isAutoLoggingIn: StateFlow<Boolean> = _isAutoLoggingIn.asStateFlow()
@@ -172,10 +198,7 @@ class PlayerViewModel @Inject constructor(
     val favoriteChannels: StateFlow<List<Channel>> = currentProfile
         .filterNotNull()
         .flatMapLatest { profile -> repository.getFavoriteChannels(profile.id) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val liveCategories: StateFlow<List<String>> = repository.getChannelsCount()
-        .map { repository.getDistinctCategoriesByType(com.stpplay.android.data.ContentType.LIVE) }
+        .combine(contentSafety) { list, safety -> list.filter(safety::allows) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val episodesWithProgress: StateFlow<List<com.stpplay.android.data.ChannelWithProgress>> = combine(
@@ -220,14 +243,6 @@ class PlayerViewModel @Inject constructor(
     val language: StateFlow<String> = settingsManager.language
     val largeTextMode: StateFlow<Boolean> = settingsManager.largeTextMode
 
-    private val parentalState = combine(
-        lockedCategories,
-        keywordFilters,
-        shouldHideLockedCategories
-    ) { locked, keywords, hide ->
-        Triple(locked, keywords, hide)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, Triple(emptySet(), emptySet(), false))
-
     private val _sleepTimerMinutes = MutableStateFlow(0)
     val sleepTimerMinutes: StateFlow<Int> = _sleepTimerMinutes.asStateFlow()
 
@@ -249,72 +264,33 @@ class PlayerViewModel @Inject constructor(
 
     val recommendations: StateFlow<List<Channel>> = combine(
         _dailyRecommendationIds,
-        parentalState,
-        currentProfile
-    ) { dailyIds, parental, profile ->
+        contentSafety
+    ) { dailyIds, safety ->
         if (dailyIds.isEmpty()) return@combine emptyList()
-        val (locked, keywords, hideLocked) = parental
-        val isKids = profile?.isKids == true
-        
-        val baseList = repository.getChannelsByStreamIds(dailyIds)
-
-        baseList.filter { channel ->
-            if (channel.type == com.stpplay.android.data.ContentType.LIVE) return@filter false
-
-            // Filtragem estrita para Kids
-            if (isKids && !Channel.isKidsContent(channel)) return@filter false
-
-            val group = channel.group?.trim() ?: ""
-            if (hideLocked && locked.contains(group)) return@filter false
-            val name = channel.name.uppercase()
-            if (keywords.any { k -> group.contains(k, ignoreCase = true) || name.contains(k, ignoreCase = true) }) return@filter false
-            true
-        }
+        repository.getChannelsByStreamIds(dailyIds)
+            .filter { it.type != com.stpplay.android.data.ContentType.LIVE && safety.allows(it) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val top10: StateFlow<List<Channel>> = combine(
         _dailyTop10Ids,
-        parentalState,
-        currentProfile
-    ) { dailyIds, parental, profile ->
+        contentSafety
+    ) { dailyIds, safety ->
         if (dailyIds.isEmpty()) return@combine emptyList()
-        val (locked, keywords, hideLocked) = parental
-        val isKids = profile?.isKids == true
-        
-        val baseList = repository.getChannelsByStreamIds(dailyIds)
-
-        baseList.filter { channel ->
-            if (channel.type == com.stpplay.android.data.ContentType.LIVE) return@filter false
-            
-            // Filtragem estrita para Kids
-            if (isKids && !Channel.isKidsContent(channel)) return@filter false
-
-            val group = channel.group?.trim() ?: ""
-            if (hideLocked && locked.contains(group)) return@filter false
-            val name = channel.name.uppercase()
-            if (keywords.any { k -> group.contains(k, ignoreCase = true) || name.contains(k, ignoreCase = true) }) return@filter false
-            true
-        }
+        repository.getChannelsByStreamIds(dailyIds)
+            .filter { it.type != com.stpplay.android.data.ContentType.LIVE && safety.allows(it) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val continueWatchingWithProgress: StateFlow<List<com.stpplay.android.data.ChannelWithProgress>> = combine(
         currentProfile.filterNotNull().flatMapLatest { profile -> repository.getContinueWatchingWithProgress(profile.id) },
-        lockedCategories,
-        keywordFilters,
-        shouldHideLockedCategories
-    ) { list, locked, keywords, hideLocked ->
-        list.filter { item ->
-            val group = item.channel.group?.trim() ?: ""
-            if (hideLocked && locked.contains(group)) return@filter false
-            val name = item.channel.name.uppercase()
-            if (keywords.any { keyword -> group.contains(keyword, ignoreCase = true) || name.contains(keyword, ignoreCase = true) }) return@filter false
-            true
-        }
+        contentSafety
+    ) { list, safety ->
+        list.filter { item -> safety.allows(item.channel) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentLiveChannels: StateFlow<List<Channel>> = currentProfile
         .filterNotNull()
         .flatMapLatest { profile -> repository.getRecentLiveChannels(profile.id) }
+        .combine(contentSafety) { list, safety -> list.filter(safety::allows) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val isHomeDataReady: StateFlow<Boolean> = combine(
@@ -525,7 +501,7 @@ class PlayerViewModel @Inject constructor(
             // Verificação de Expiração no cache antes de tentar carregar
             val cachedInfo = authManager.getUserInfo()
             if (cachedInfo != null && isSubscriptionExpired(cachedInfo)) {
-                _errorMessage.value = "A sua assinatura expirou, por favor entre em contato com o teu provedor"
+                _error.value = AppError.SubscriptionExpired
                 viewModelScope.launch { 
                     repository.clearPlaylist()
                     _isInitializing.value = false
@@ -545,7 +521,12 @@ class PlayerViewModel @Inject constructor(
             } else {
                 android.util.Log.d("PlayerViewModel", "Usando cache local (última atualização: ${((currentTime - lastUpdate)/3600000)} h atrás)")
                 // Se não precisa de update, apenas carregamos as credenciais para uso futuro se necessário
-                currentCredentials = PlaylistCredentials("API", user, pass, savedUrl)
+                val creds = PlaylistCredentials("API", user, pass, savedUrl)
+                currentCredentials = creds
+                // Lista em cache de antes desta versão: busca só a ordem das categorias no servidor
+                if (categoryOrder.value[com.stpplay.android.data.ContentType.MOVIE].isNullOrEmpty()) {
+                    viewModelScope.launch { repository.refreshCategoryOrder(creds) }
+                }
             }
         }
     }
@@ -591,7 +572,7 @@ class PlayerViewModel @Inject constructor(
 
     fun loginXtream(user: String, pass: String) {
         if (user.isBlank() || pass.isBlank()) {
-            _errorMessage.value = "Preencha usuário e senha."
+            _error.value = AppError.FillCredentials
             return
         }
         loadXtreamPlaylist(PlaylistCredentials("API", user, pass, defaultServerUrl), save = true)
@@ -599,12 +580,12 @@ class PlayerViewModel @Inject constructor(
 
     fun loginM3u(name: String, url: String) {
         if (name.isBlank() || url.isBlank()) {
-            _errorMessage.value = "Preencha o nome e a URL da lista."
+            _error.value = AppError.FillM3u
             return
         }
         viewModelScope.launch {
             _isLoading.value = true
-            _errorMessage.value = null
+            _error.value = null
             
             var attempt = 0
             var success = false
@@ -628,16 +609,16 @@ class PlayerViewModel @Inject constructor(
                         
                         success = true
                     } else {
-                        _errorMessage.value = "URL inválida ou lista vazia."
+                        _error.value = AppError.InvalidM3u
                         break 
                     }
                 } catch (e: Exception) {
                     attempt++
                     if (attempt < 3) {
-                        _errorMessage.value = "Falha na ligação. Tentando novamente (${attempt}/3)..."
+                        _error.value = AppError.M3uRetrying(attempt, 3)
                         delay(2000L * attempt)
                     } else {
-                        _errorMessage.value = "Erro ao carregar lista M3U após várias tentativas."
+                        _error.value = AppError.M3uFailed
                     }
                 }
             }
@@ -649,7 +630,7 @@ class PlayerViewModel @Inject constructor(
     fun loadXtreamPlaylist(creds: PlaylistCredentials, save: Boolean = false) {
         viewModelScope.launch {
             if (!_isAutoLoggingIn.value) _isLoading.value = true
-            _errorMessage.value = null
+            _error.value = null
             
             // Lista Dinâmica de Tentativas: 
             // Começa com a URL fornecida e anexa os backups oficiais se não estiverem lá.
@@ -674,14 +655,14 @@ class PlayerViewModel @Inject constructor(
                     
                     if (info == null) {
                         // Resposta com sucesso mas credenciais erradas (auth=0)
-                        if (!_isAutoLoggingIn.value) _errorMessage.value = "Usuário ou senha incorretos."
+                        if (!_isAutoLoggingIn.value) _error.value = AppError.WrongCredentials
                         authError = true
                         break 
                     }
                     
                     // Validação de Expiração
                     if (isSubscriptionExpired(info)) {
-                        _errorMessage.value = "A sua assinatura expirou, por favor entre em contato com o teu provedor"
+                        _error.value = AppError.SubscriptionExpired
                         repository.clearPlaylist()
                         _isLoading.value = false
                         _isAutoLoggingIn.value = false
@@ -712,12 +693,8 @@ class PlayerViewModel @Inject constructor(
                     if (e is com.stpplay.android.parser.XtreamParser.ServerNoResponseException) serverIgnoredLogin = true
                     // Se for o último servidor da lista, mostra o erro
                     if (apiUrl == urlsToTry.last()) {
-                        _errorMessage.value = if (serverIgnoredLogin) {
-                            // Algum servidor conectou e não respondeu: a internet funciona, o login foi recusado
-                            "Usuário ou senha incorretos (ou servidor indisponível). Confira os dados e tente novamente."
-                        } else {
-                            "Falha na ligação ao servidor. Verifique sua internet."
-                        }
+                        // Algum servidor conectou e não respondeu: a internet funciona, o login foi recusado
+                        _error.value = if (serverIgnoredLogin) AppError.WrongCredentialsOrServerDown else AppError.NoConnection
                     }
                     // Continua o loop para o próximo servidor
                 }
@@ -734,12 +711,13 @@ class PlayerViewModel @Inject constructor(
         val seriesId = series.streamId ?: return
         viewModelScope.launch {
             _isLoading.value = true
+            _episodesFailed.value = false
             _episodes.value = emptyList()
             try {
                 val list = repository.fetchSeriesEpisodes(creds, seriesId)
                 _episodes.value = list
             } catch (e: Exception) {
-                _errorMessage.value = "Erro ao carregar episódios."
+                _episodesFailed.value = true
             } finally {
                 _isLoading.value = false
             }
@@ -1213,23 +1191,24 @@ class PlayerViewModel @Inject constructor(
         
         viewModelScope.launch {
             _isLoading.value = true
-            _errorMessage.value = null
+            _error.value = null
             try {
                 val (list, info) = repository.loadXtreamPlaylist(PlaylistCredentials("API", user, pass, defaultServerUrl))
                 if (info != null) {
                     authManager.saveUserInfo(info)
                     _userInfo.value = info
                     if (isSubscriptionExpired(info)) {
-                        _errorMessage.value = "A sua assinatura (vencida em ${info.expiryDate}) ainda não foi renovada no servidor."
+                        _error.value = AppError.NotRenewedYet(info.expiryDate)
                     } else {
                         // Sucesso: Assinatura renovada
                         checkSavedCredentials(force = true)
                     }
                 } else {
-                    _errorMessage.value = "Não foi possível conectar ao servidor. Tente novamente."
+                    _error.value = AppError.ServerUnreachable
                 }
             } catch (e: Exception) {
-                _errorMessage.value = "Erro na verificação: ${e.message}"
+                android.util.Log.w("PlayerViewModel", "Falha ao verificar assinatura: ${e.message}")
+                _error.value = AppError.VerifyFailed
             } finally {
                 _isLoading.value = false
             }

@@ -87,20 +87,6 @@ interface ChannelDao {
 
     @Query("""
         SELECT * FROM channels 
-        WHERE streamId IN (SELECT streamId FROM channels_fts WHERE name MATCH :query || '*') 
-        LIMIT :limit
-    """)
-    fun searchChannels(query: String, limit: Int): Flow<List<ChannelEntity>>
-
-    @Query("""
-        SELECT * FROM channels 
-        WHERE streamId IN (SELECT streamId FROM channels_fts WHERE name MATCH :query || '*') 
-        ORDER BY name ASC
-    """)
-    fun searchChannelsPaging(query: String): PagingSource<Int, ChannelEntity>
-
-    @Query("""
-        SELECT * FROM channels 
         WHERE streamId != :excludeId 
         AND (categoryId = :categoryId OR `group` = :groupName)
         AND type != 'LIVE'
@@ -108,11 +94,6 @@ interface ChannelDao {
     """)
     fun getSimilarContent(excludeId: String, categoryId: String?, groupName: String?, limit: Int): Flow<List<ChannelEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertChannelsFts(fts: List<ChannelFtsEntity>)
-
-    @Query("DELETE FROM channels_fts")
-    suspend fun deleteAllFts()
 
     @Query("SELECT * FROM channels WHERE streamId = :streamId LIMIT 1")
     suspend fun getChannelById(streamId: String): ChannelEntity?

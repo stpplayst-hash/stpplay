@@ -24,7 +24,8 @@ import javax.inject.Singleton
 @Singleton
 class PlaylistRepository @Inject constructor(
     private val db: AppDatabase,
-    private val profileManager: ProfileManager
+    private val profileManager: ProfileManager,
+    private val categoryOrderStore: com.stpplay.android.data.CategoryOrderStore
 ) {
 
     fun getChannelsCount(): Flow<Int> = db.channelDao().getChannelsCount()
@@ -62,9 +63,6 @@ class PlaylistRepository @Inject constructor(
             }
         }
     }
-
-    fun searchChannels(query: String, limit: Int = 500): Flow<List<Channel>> =
-        db.channelDao().searchChannels(query, limit).map { entities -> entities.map { it.toChannel() } }
 
     fun getChannelsByType(type: ContentType): Flow<List<Channel>> =
         db.channelDao().getChannelsByType(type).map { entities -> entities.map { it.toChannel() } }
@@ -104,13 +102,6 @@ class PlaylistRepository @Inject constructor(
         ).flow.map { pagingData -> pagingData.map { it.toChannel() } }
     }
 
-    fun searchChannelsPaging(query: String): Flow<PagingData<Channel>> {
-        return Pager(
-            config = PagingConfig(pageSize = 30, enablePlaceholders = true),
-            pagingSourceFactory = { db.channelDao().searchChannelsPaging(query) }
-        ).flow.map { pagingData -> pagingData.map { it.toChannel() } }
-    }
-
     suspend fun getChannelById(streamId: String): Channel? =
         db.channelDao().getChannelById(streamId)?.toChannel()
 
@@ -139,8 +130,10 @@ class PlaylistRepository @Inject constructor(
     }
 
     suspend fun loadXtreamPlaylist(creds: PlaylistCredentials): Pair<List<Channel>, UserInfo?> {
-        val result = XtreamParser.loadFromXtream(creds)
-        
+        val load = XtreamParser.loadFromXtream(creds)
+        val result = load.channels to load.userInfo
+        load.categoryOrder.forEach { (type, names) -> categoryOrderStore.save(type, names) }
+
         val liveCount = result.first.count { it.type == ContentType.LIVE }
         val movieCount = result.first.count { it.type == ContentType.MOVIE }
         val seriesCount = result.first.count { it.type == ContentType.SERIES }
@@ -152,6 +145,17 @@ class PlaylistRepository @Inject constructor(
         return result
     }
 
+    /** Busca só a ordem das categorias no servidor (quando ainda não está guardada). */
+    suspend fun refreshCategoryOrder(creds: PlaylistCredentials) {
+        try {
+            XtreamParser.fetchCategoryOrder(creds).forEach { (type, names) -> categoryOrderStore.save(type, names) }
+        } catch (e: Exception) {
+            android.util.Log.w("PlaylistRepository", "Falha ao buscar ordem das categorias: ${e.message}")
+        }
+    }
+
+    fun categoryOrder() = categoryOrderStore.orders
+
     suspend fun loadM3uPlaylist(url: String): List<Channel> {
         val channels = com.stpplay.android.parser.M3uParser.loadFromUrl(url)
         if (channels.isNotEmpty()) {
@@ -162,19 +166,13 @@ class PlaylistRepository @Inject constructor(
 
     private suspend fun saveChannelsToDb(channels: List<Channel>) = withContext(Dispatchers.IO) {
         val entities = channels.map { ChannelEntity.fromChannel(it) }
-        val ftsEntities = channels.map { ChannelFtsEntity(it.streamId ?: it.url, it.name) }
-        
         db.withTransaction {
             db.channelDao().deleteAll()
-            db.channelDao().deleteAllFts()
             entities.chunked(500).forEach { chunk ->
                 db.channelDao().insertChannels(chunk)
             }
-            ftsEntities.chunked(500).forEach { chunk ->
-                db.channelDao().insertChannelsFts(chunk)
-            }
         }
-        android.util.Log.d("PlaylistRepository", "Total de ${entities.size} itens salvos com sucesso em blocos (FTS incluído).")
+        android.util.Log.d("PlaylistRepository", "Total de ${entities.size} itens salvos com sucesso em blocos.")
     }
 
     suspend fun fetchSeriesEpisodes(creds: PlaylistCredentials, seriesId: String): List<Channel> {

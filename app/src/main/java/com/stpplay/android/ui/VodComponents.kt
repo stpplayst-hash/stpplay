@@ -53,27 +53,22 @@ fun sortVod(items: List<Channel>, sort: VodSort): List<Channel> = when (sort) {
  */
 @Composable
 fun rememberSafeVod(viewModel: PlayerViewModel, type: ContentType): List<Channel> {
-    val channels by viewModel.channels.collectAsState()
-    val lockedCategories by viewModel.lockedCategories.collectAsState()
-    val shouldHideLocked by viewModel.shouldHideLockedCategories.collectAsState()
-    val keywords by viewModel.keywordFilters.collectAsState()
-    val currentProfile by viewModel.currentProfile.collectAsState()
-    val isKids = currentProfile?.isKids == true
-    return remember(channels, type, keywords, isKids, lockedCategories, shouldHideLocked) {
-        channels.filter { ch ->
-            if (ch.type != type) return@filter false
-            val group = ch.group?.trim() ?: ""
-            when {
-                isKids -> Channel.isKidsContent(ch)
-                shouldHideLocked -> keywords.none { group.contains(it, ignoreCase = true) } && !lockedCategories.contains(group)
-                else -> true
-            }
-        }
-    }
+    // Regra única de proteção (Kids, palavras-chave, bloqueados) vem pronta do ViewModel
+    val safeChannels by viewModel.safeChannels.collectAsState()
+    return remember(safeChannels, type) { safeChannels.filter { it.type == type } }
 }
 
-/** Categorias ordenadas: as mais procuradas do tipo primeiro, depois alfabética. */
-fun sortVodGroups(items: List<Channel>, type: ContentType): List<String> {
+/**
+ * Categorias na ordem do servidor ([serverOrder], como o painel entrega). Categorias que o servidor
+ * não listou vão para o fim, em ordem alfabética. Sem ordem guardada (ex.: lista M3U), usa a
+ * regra antiga: as mais procuradas primeiro, depois alfabética.
+ */
+fun sortVodGroups(items: List<Channel>, type: ContentType, serverOrder: List<String> = emptyList()): List<String> {
+    if (serverOrder.isNotEmpty()) return orderByServer(items.asSequence().mapNotNull { it.group }, serverOrder)
+    return sortVodGroupsByPopularity(items, type)
+}
+
+private fun sortVodGroupsByPopularity(items: List<Channel>, type: ContentType): List<String> {
     val priority = if (type == ContentType.MOVIE) listOf("lançamentos", "recém adicionados", "q.cinema", "4k")
     else listOf("lançamentos", "recém adicionados", "netflix", "globoplay", "hbo")
     return items.asSequence()

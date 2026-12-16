@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.stpplay.android.R
+import com.stpplay.android.data.AppError
 
 /** Fundo comum do splash e do login: imagem da marca escurecida para o texto ler bem. */
 @Composable
@@ -93,7 +94,7 @@ fun SplashScreen() {
 }
 
 @Composable
-fun SetupScreen(viewModel: PlayerViewModel, isLoading: Boolean, errorMessage: String?) {
+fun SetupScreen(viewModel: PlayerViewModel, isLoading: Boolean, error: AppError?) {
     val layout = adaptiveLayout()
     val context = LocalContext.current
     val macAddress = remember { getMacAddress(context) }
@@ -134,7 +135,7 @@ fun SetupScreen(viewModel: PlayerViewModel, isLoading: Boolean, errorMessage: St
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    LoginCard(viewModel, isLoading, errorMessage, loginMode, { loginMode = it }, modifier = Modifier.widthIn(max = 460.dp))
+                    LoginCard(viewModel, isLoading, error, loginMode, { loginMode = it }, modifier = Modifier.widthIn(max = 460.dp))
                     Spacer(Modifier.height(20.dp))
                     ContactSupportSection()
                 }
@@ -160,7 +161,7 @@ fun SetupScreen(viewModel: PlayerViewModel, isLoading: Boolean, errorMessage: St
                     Text(stringResource(R.string.login_subtitle), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
                 }
                 Spacer(Modifier.height(20.dp))
-                LoginForm(viewModel, isLoading, errorMessage, loginMode, { loginMode = it })
+                LoginForm(viewModel, isLoading, error, loginMode, { loginMode = it })
                 Spacer(Modifier.height(32.dp))
                 ContactSupportSection()
                 Spacer(Modifier.height(40.dp))
@@ -207,7 +208,7 @@ private fun MacAddressPill(macAddress: String) {
 private fun LoginCard(
     viewModel: PlayerViewModel,
     isLoading: Boolean,
-    errorMessage: String?,
+    error: AppError?,
     loginMode: Int,
     onLoginModeChange: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -224,7 +225,7 @@ private fun LoginCard(
         Spacer(Modifier.height(4.dp))
         Text(stringResource(R.string.login_subtitle), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
         Spacer(Modifier.height(20.dp))
-        LoginForm(viewModel, isLoading, errorMessage, loginMode, onLoginModeChange)
+        LoginForm(viewModel, isLoading, error, loginMode, onLoginModeChange)
     }
 }
 
@@ -233,7 +234,7 @@ private fun LoginCard(
 private fun LoginForm(
     viewModel: PlayerViewModel,
     isLoading: Boolean,
-    errorMessage: String?,
+    error: AppError?,
     loginMode: Int,
     onLoginModeChange: (Int) -> Unit
 ) {
@@ -273,7 +274,7 @@ private fun LoginForm(
             }
         }
 
-        val shownError = localError ?: errorMessage
+        val shownError = localError ?: error?.let { appErrorText(it) }
         AnimatedVisibility(visible = shownError != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             Column(Modifier.padding(top = 14.dp)) {
                 Row(
@@ -289,8 +290,7 @@ private fun LoginForm(
                     Text(shownError.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = Color.White)
                 }
                 // Assinatura vencida: permite atualizar o estado depois de renovar
-                val msg = shownError.orEmpty()
-                if (localError == null && (msg.contains("expir", ignoreCase = true) || msg.contains("vencid", ignoreCase = true))) {
+                if (localError == null && error?.canRefreshSubscription == true) {
                     TextButton(onClick = { viewModel.refreshSubscriptionStatus() }, enabled = !isLoading, modifier = Modifier.padding(top = 4.dp)) {
                         Icon(Icons.Default.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -541,4 +541,21 @@ fun ContactSupportSection() {
             Text(stringResource(R.string.click_here_to_activate), style = MaterialTheme.typography.labelLarge, color = if (focused) LiveInk else Color.White)
         }
     }
+}
+
+/** Frase do erro no idioma do app. */
+@Composable
+fun appErrorText(error: AppError): String = when (error) {
+    AppError.FillCredentials -> stringResource(R.string.login_fill_fields)
+    AppError.FillM3u -> stringResource(R.string.err_fill_m3u)
+    AppError.InvalidM3u -> stringResource(R.string.err_invalid_m3u)
+    is AppError.M3uRetrying -> stringResource(R.string.err_m3u_retrying, error.attempt, error.max)
+    AppError.M3uFailed -> stringResource(R.string.err_m3u_failed)
+    AppError.WrongCredentials -> stringResource(R.string.err_wrong_credentials)
+    AppError.WrongCredentialsOrServerDown -> stringResource(R.string.err_wrong_or_unavailable)
+    AppError.NoConnection -> stringResource(R.string.err_no_connection)
+    AppError.SubscriptionExpired -> stringResource(R.string.err_subscription_expired)
+    is AppError.NotRenewedYet -> stringResource(R.string.err_not_renewed, error.expiryDate)
+    AppError.ServerUnreachable -> stringResource(R.string.err_server_unreachable)
+    AppError.VerifyFailed -> stringResource(R.string.err_verify_failed)
 }

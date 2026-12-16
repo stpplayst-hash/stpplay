@@ -1,7 +1,6 @@
 package com.stpplay.android.database
 
 import androidx.room.Entity
-import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.stpplay.android.data.Channel
@@ -79,13 +78,6 @@ data class ChannelEntity(
         )
     }
 }
-
-@Fts4
-@Entity(tableName = "channels_fts")
-data class ChannelFtsEntity(
-    val streamId: String,
-    val name: String
-)
 
 @Entity(tableName = "profiles")
 data class ProfileEntity(

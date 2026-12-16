@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PlayArrow
@@ -78,6 +79,7 @@ fun ContentDetailScreen(
     val allChannels by viewModel.channels.collectAsState()
     val episodesWithProgress by viewModel.episodesWithProgress.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val episodesFailed by viewModel.episodesFailed.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     val trailerUrl by viewModel.currentTrailerUrl.collectAsState()
     val fetchedDuration by viewModel.currentDuration.collectAsState()
@@ -269,6 +271,22 @@ fun ContentDetailScreen(
                                 EpisodeRowPhone(ep, i + 1, channel.logo, isNext = ep == nextEpisode) { onPlay(ep.channel) }
                             }
                         }
+                    }
+                    Spacer(Modifier.height(28.dp))
+                } else if (episodesFailed) {
+                    // Falhou ao buscar os episódios: avisa e deixa tentar de novo
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = sectionPad + 4.dp, vertical = 8.dp),
+                        horizontalAlignment = if (isWide) Alignment.Start else Alignment.CenterHorizontally
+                    ) {
+                        Text(stringResource(R.string.err_episodes), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+                        Spacer(Modifier.height(12.dp))
+                        HeroButton(
+                            text = stringResource(R.string.try_again),
+                            icon = Icons.Default.Refresh,
+                            primary = false,
+                            isTv = isWide
+                        ) { viewModel.loadSeriesDetails(channel) }
                     }
                     Spacer(Modifier.height(28.dp))
                 }

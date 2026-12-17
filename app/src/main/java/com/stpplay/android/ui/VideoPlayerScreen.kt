@@ -79,6 +79,18 @@ import androidx.compose.ui.input.key.*
 fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val activity = context.findActivity()
+
+    // O brilho ajustado por gesto vale só dentro do player: ao sair, volta o brilho do sistema.
+    // Antes ficava gravado na janela do app, e todo o app continuava escuro depois de fechar o vídeo.
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.window?.let { w ->
+                val params = w.attributes
+                params.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                w.attributes = params
+            }
+        }
+    }
     
     // Garantir modo imersivo total durante a reprodução
     LaunchedEffect(Unit) {
@@ -402,7 +414,8 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                             // BRILHO
                             activity?.let { act ->
                                 val params = act.window.attributes
-                                val currentBrightness = if (params.screenBrightness < 0) 0.5f else params.screenBrightness
+                                // Começa do brilho atual do sistema (antes começava de 50%: o primeiro toque já escurecia a tela)
+                                val currentBrightness = if (params.screenBrightness < 0) systemBrightness(context) else params.screenBrightness
                                 val newBrightness = (currentBrightness - dragAmount / 1000f).coerceIn(0.01f, 1.0f)
                                 params.screenBrightness = newBrightness
                                 act.window.attributes = params
@@ -1054,5 +1067,18 @@ private fun TrackOption(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = fg, modifier = Modifier.weight(1f))
         if (selected) Icon(Icons.Default.Check, null, tint = if (focused) LiveInk else MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** Brilho atual do sistema (0..1). A escala varia por fabricante (255, 2047, 4095...): lê o máximo do próprio sistema. */
+private fun systemBrightness(context: android.content.Context): Float {
+    return try {
+        val value = android.provider.Settings.System.getInt(context.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS)
+        val res = android.content.res.Resources.getSystem()
+        val id = res.getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android")
+        val max = (if (id != 0) res.getInteger(id) else 255).coerceAtLeast(1)
+        (value.toFloat() / max).coerceIn(0.05f, 1f)
+    } catch (e: Exception) {
+        0.5f
     }
 }

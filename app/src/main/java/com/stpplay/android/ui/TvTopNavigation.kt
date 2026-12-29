@@ -80,7 +80,7 @@ fun TvTopNavigation(
                 Image(
                     painter = painterResource(R.drawable.logo),
                     contentDescription = null,
-                    modifier = Modifier.size(if (compact) 30.dp else 36.dp).clip(CircleShape)
+                    modifier = Modifier.size(if (compact) 30.dp else 36.dp).clip(RoundedCornerShape(percent = 24))
                 )
                 if (!compact) {
                     Text("STP Play", style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold, color = Color.White)

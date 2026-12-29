@@ -1,5 +1,6 @@
 package com.stpplay.android.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -106,7 +107,10 @@ data class PlaybackPositionEntity(
     val profileId: String,
     val position: Long,
     val parentId: String? = null,
-    val lastUpdated: Long = System.currentTimeMillis()
+    val lastUpdated: Long = System.currentTimeMillis(),
+    /** Visto até ao fim (filme/episódio) ou série concluída — carimbo "Assistido". */
+    @ColumnInfo(defaultValue = "0")
+    val completed: Boolean = false
 )
 
 @Entity(

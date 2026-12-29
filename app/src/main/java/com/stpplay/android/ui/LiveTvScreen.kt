@@ -291,6 +291,11 @@ fun TvLiveTvScreen(
                                 // Enquanto o vídeo não aparece, mostra o logo do canal
                                 androidx.compose.animation.AnimatedVisibility(visible = !isVideoReady, enter = fadeIn(), exit = fadeOut(tween(500))) {
                                     Box(modifier = Modifier.fillMaxSize().background(LiveSurface), contentAlignment = Alignment.Center) {
+                                        // Enquanto carrega, preenche o fundo com o logo (recortado) sob um véu, em vez de ficar vazio
+                                        focusedChannel?.logo?.takeIf { it.isNotBlank() }?.let { logo ->
+                                            AsyncImage(model = logo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                            Box(Modifier.fillMaxSize().background(LiveSurface.copy(alpha = 0.80f)))
+                                        }
                                         ChannelLogoTile(focusedChannel?.logo, Modifier.size(width = 140.dp, height = 96.dp))
                                     }
                                 }
@@ -304,14 +309,14 @@ fun TvLiveTvScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White))
+                                    LiveDot(6.dp)
                                     Text(stringResource(R.string.live_badge), style = MaterialTheme.typography.labelSmall, color = Color.White)
                                 }
 
                                 Column(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp)) {
-                                    Text(focusedChannel?.name ?: "", style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(channelNameText(focusedChannel?.name ?: ""), style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     focusedProgram?.let { p ->
-                                        Text(p.title, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(p.title, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
                                             Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(0.2f))) {
                                                 Box(Modifier.fillMaxWidth(programProgress(p)).fillMaxHeight().background(MaterialTheme.colorScheme.primary))

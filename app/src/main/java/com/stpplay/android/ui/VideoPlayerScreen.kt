@@ -190,6 +190,33 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
     var showBingeOverlay by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var isBuffering by remember { mutableStateOf(true) }
+    // Canais ao vivo: antes de mostrar erro, tenta recuperar sozinho (como no web player):
+    // voltar a ligar quando a emissão cai, e experimentar o outro formato (.ts <-> .m3u8)
+    val liveRecovery = remember(channel.streamId) { LiveRecovery() }
+    val recoverLive: () -> Boolean = recover@{
+        if (channel.type != ContentType.LIVE) return@recover false
+        val alt = altLiveUrl(channel.url)
+        when {
+            !liveRecovery.triedAlt && alt != null -> {
+                liveRecovery.triedAlt = true
+                android.util.Log.i("PlayerRecovery", "Canal sem resposta: a experimentar o outro formato")
+                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(alt))
+            }
+            liveRecovery.reconnects < 3 -> {
+                liveRecovery.reconnects++
+                android.util.Log.i("PlayerRecovery", "A voltar a ligar ao canal (${liveRecovery.reconnects}/3)")
+                player.seekToDefaultPosition()
+            }
+            else -> return@recover false
+        }
+        player.prepare()
+        player.play()
+        true
+    }
+    // O listener do player é criado uma vez: lê sempre o canal e as tentativas atuais
+    val recoverLiveNow by rememberUpdatedState(recoverLive)
+    val liveRecoveryNow by rememberUpdatedState(liveRecovery)
+    val channelNow by rememberUpdatedState(channel)
     // Retorno visual do toque duplo (avançar/voltar 10s)
     var seekFeedbackKey by remember { mutableIntStateOf(0) }
     var seekFeedbackForward by remember { mutableStateOf(true) }
@@ -266,13 +293,19 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                 if (state == Player.STATE_READY) {
                     duration = player.duration
                     playbackError = null
+                    liveRecoveryNow.reconnects = 0
                 }
                 if (state == Player.STATE_BUFFERING) {
                     playbackError = null
                 }
-                if (state == Player.STATE_ENDED) { 
-                    viewModel.deletePlaybackPosition(channel.streamId)
-                    if (channel.type == ContentType.SERIES) { 
+                if (state == Player.STATE_ENDED && channelNow.type == ContentType.LIVE) {
+                    // Ao vivo não "acaba": a emissão caiu. Volta a ligar em vez de fechar o player.
+                    if (!recoverLiveNow()) playbackError = context.getString(R.string.player_err_offline)
+                    return
+                }
+                if (state == Player.STATE_ENDED) {
+                    viewModel.markCurrentWatched()
+                    if (channel.type == ContentType.SERIES) {
                         val next = viewModel.playNextEpisode()
                         if (next != null) { 
                             player.setMediaItem(viewModel.mediaItemFor(next))
@@ -284,6 +317,14 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 android.util.Log.e("PlayerError", "Erro ExoPlayer: ${error.errorCodeName} (${error.errorCode})")
+                if (channelNow.type == ContentType.LIVE) {
+                    if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        player.seekToDefaultPosition()
+                        player.prepare()
+                        return
+                    }
+                    if (recoverLiveNow()) return
+                }
                 playbackError = when (error.errorCode) {
                     androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> context.getString(R.string.player_err_internet)
                     androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
@@ -304,7 +345,7 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                 val pos = player.currentPosition
                 val dur = player.duration
                 if (dur > 0 && pos > dur * 0.95) {
-                    viewModel.deletePlaybackPosition(channel.streamId)
+                    viewModel.markCurrentWatched()
                 } else {
                     viewModel.savePlaybackPosition(channel.streamId, pos, channel.parentId)
                 }
@@ -313,6 +354,15 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
             player.removeListener(listener)
             player.release() 
             viewModel.setPlaybackActive(false)
+        }
+    }
+
+    // Canal ao vivo parado a carregar há 15 s: experimenta o outro formato ou volta a ligar
+    LaunchedEffect(isBuffering, channel.streamId) {
+        if (channel.type != ContentType.LIVE || !isBuffering) return@LaunchedEffect
+        kotlinx.coroutines.delay(15_000)
+        if (isBuffering && playbackError == null && !recoverLive()) {
+            playbackError = context.getString(R.string.player_err_offline)
         }
     }
 
@@ -526,7 +576,7 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                     PlayerRoundButton(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_label), onTouch = { lastInteraction = System.currentTimeMillis() }) { showExitDialog = true }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(channel.name, style = if (isCompactHeight) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (channel.type == ContentType.LIVE) channelNameText(channel.name) else androidx.compose.ui.text.AnnotatedString(com.stpplay.android.data.DisplayName.name(channel.name)), style = if (isCompactHeight) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val subtitle = if (isLive) currentProgram?.title else channel.group
                         if (!subtitle.isNullOrBlank()) {
                             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -751,7 +801,7 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                             ChannelLogoTile(item.logo, Modifier.size(width = 52.dp, height = 38.dp))
                             Spacer(Modifier.width(12.dp))
                             Text(
-                                text = item.name,
+                                text = channelNameText(item.name),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isCurrent || focused) FontWeight.Bold else FontWeight.Medium,
                                 color = if (focused) LiveInk else Color.White,
@@ -810,6 +860,8 @@ fun PremiumPlayerScreen(channel: Channel, viewModel: PlayerViewModel, onBack: ()
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         HeroButton(text = stringResource(R.string.try_again), icon = Icons.Default.Refresh, primary = true, isTv = layout.isTv) {
                             playbackError = null
+                            liveRecovery.reconnects = 0
+                            liveRecovery.triedAlt = false
                             player.prepare()
                             player.play()
                         }
@@ -1080,5 +1132,23 @@ private fun systemBrightness(context: android.content.Context): Float {
         (value.toFloat() / max).coerceIn(0.05f, 1f)
     } catch (e: Exception) {
         0.5f
+    }
+}
+
+
+/** Estado das tentativas automáticas de um canal ao vivo. */
+private class LiveRecovery {
+    var reconnects = 0
+    var triedAlt = false
+}
+
+/** O mesmo canal no outro formato do painel: ".../123.ts" <-> ".../123.m3u8". */
+private fun altLiveUrl(url: String): String? {
+    val base = url.substringBefore('?')
+    val query = url.substring(base.length)
+    return when {
+        base.endsWith(".ts", ignoreCase = true) -> base.dropLast(3) + ".m3u8" + query
+        base.endsWith(".m3u8", ignoreCase = true) -> base.dropLast(5) + ".ts" + query
+        else -> null
     }
 }

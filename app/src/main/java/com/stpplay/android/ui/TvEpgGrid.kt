@@ -147,11 +147,11 @@ fun EpgRow(
                     contentDescription = null,
                     modifier = Modifier.size(40.dp).clip(RoundedCornerShape(4.dp)),
                     contentScale = ContentScale.Crop,
-                    error = painterResource(id = com.stpplay.android.R.drawable.logo)
+                    error = painterResource(id = com.stpplay.android.R.drawable.logo_dark)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    channel.name, 
+                    channelNameText(channel.name, tags = false),
                     color = if (isChannelFocused) Color.Black else Color.White, 
                     fontSize = 14.sp, 
                     fontWeight = FontWeight.Bold,

@@ -20,3 +20,4 @@ keystore.properties
 *.keystore
 Key STP PLAY.txt
 .artifacts/
+.kotlin/

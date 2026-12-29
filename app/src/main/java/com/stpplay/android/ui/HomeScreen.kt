@@ -1,5 +1,6 @@
 package com.stpplay.android.ui
 
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -77,10 +78,19 @@ fun HomeScreen(
 
     var carouselIndex by remember { mutableIntStateOf(0) }
     var focusedItem by remember { mutableStateOf<Channel?>(null) }
+    // O que o destaque mostra: segue o foco só quando ele assenta, para cada clique no comando
+    // mover apenas o foco (e não redesenhar o ecrã inteiro)
+    var heroItem by remember { mutableStateOf<Channel?>(null) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { focusedItem }.collectLatest {
+            if (it != null && heroItem != null) delay(if (isTVLayout) 300 else 150)
+            heroItem = it
+        }
+    }
     
     // Rotação Automática do Banner (apenas se nada estiver focado manualmente)
-    LaunchedEffect(carouselItems, focusedItem) {
-        if (focusedItem == null && carouselItems.isNotEmpty()) {
+    LaunchedEffect(carouselItems, heroItem) {
+        if (heroItem == null && carouselItems.isNotEmpty()) {
             while(true) {
                 delay(8000)
                 carouselIndex = (carouselIndex + 1) % carouselItems.size
@@ -88,8 +98,8 @@ fun HomeScreen(
         }
     }
     
-    val currentBannerImage = remember(focusedItem, carouselItems, carouselIndex) {
-        focusedItem?.logo ?: if (carouselItems.isNotEmpty()) carouselItems[carouselIndex % carouselItems.size].logo else null
+    val currentBannerImage = remember(heroItem, carouselItems, carouselIndex) {
+        heroItem?.logo ?: if (carouselItems.isNotEmpty()) carouselItems[carouselIndex % carouselItems.size].logo else null
     }
     
     fun checkParentalAndExecute(channel: Channel, action: (Channel) -> Unit) {
@@ -102,14 +112,15 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(carouselIndex, carouselItems, focusedItem) {
-        if (focusedItem == null && carouselItems.isNotEmpty()) {
+    LaunchedEffect(carouselIndex, carouselItems, heroItem) {
+        if (heroItem == null && carouselItems.isNotEmpty()) {
             val currentCarouselItem = carouselItems[carouselIndex % carouselItems.size]
             viewModel.prefetchChannelData(currentCarouselItem)
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(StpBackground)) {
+    // Sem fundo próprio: a janela já pinta #0D0D0D (uma camada de ecrã inteiro a menos por fotograma)
+    Box(modifier = Modifier.fillMaxSize()) {
         KenBurnsBackdrop(imageUrl = currentBannerImage)
 
         if (!isHomeDataReady) {
@@ -137,7 +148,7 @@ fun HomeScreen(
                                     .padding(top = if (isTVLayout) adaptiveLayout().contentTop else 100.dp)
                                     .padding(bottom = 16.dp)
                             ) {
-                                focusedItem?.let {
+                                heroItem?.let {
                                     FeaturedInfo(
                                         item = it,
                                         isExpanded = true,
@@ -233,7 +244,7 @@ fun HomeScreen(
                                 if (list.isNotEmpty()) {
                                     item {
                                         NetflixCategoryRow(
-                                            title = stringResource(R.string.because_you_watched, last.name),
+                                            title = stringResource(R.string.because_you_watched, com.stpplay.android.data.DisplayName.name(last.name)),
                                             items = list,
                                             posterSizeMultiplier = posterSizeMultiplier,
                                             onShowDetail = { checkParentalAndExecute(it, onShowDetail) },

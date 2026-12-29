@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.*
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -38,6 +39,11 @@ class PlaylistRepository @Inject constructor(
 
     suspend fun getDistinctCategoriesByType(type: ContentType): List<String> =
         db.channelDao().getDistinctCategoriesByType(type)
+
+    fun getCountByType(type: ContentType): Flow<Int> = db.channelDao().getCountByType(type)
+
+    fun getCategoryCountsByType(type: ContentType): Flow<List<com.stpplay.android.database.CategoryCount>> =
+        db.channelDao().getCategoryCountsByType(type)
 
     fun getFavoriteChannels(profileId: String): Flow<List<Channel>> =
         db.channelDao().getFavoriteChannels(profileId).map { entities -> entities.map { it.toChannel() } }
@@ -102,6 +108,27 @@ class PlaylistRepository @Inject constructor(
         ).flow.map { pagingData -> pagingData.map { it.toChannel() } }
     }
 
+    /** Paginação da grelha de Filmes/Séries sem placeholders — para poder filtrar a segurança por página
+     *  sem deixar buracos na grade. */
+    fun getVodPaging(
+        type: ContentType,
+        groupName: String?,
+        isFavorites: Boolean = false,
+        profileId: String? = null,
+        sortBy: String = "Adicionado"
+    ): Flow<PagingData<Channel>> {
+        return Pager(
+            config = PagingConfig(pageSize = 40, enablePlaceholders = false),
+            pagingSourceFactory = {
+                if (isFavorites && profileId != null) {
+                    db.channelDao().getFavoriteChannelsByTypePaging(profileId, type, sortBy)
+                } else {
+                    db.channelDao().getChannelsByTypeAndGroupPaging(type, groupName, sortBy)
+                }
+            }
+        ).flow.map { pagingData -> pagingData.map { it.toChannel() } }
+    }
+
     suspend fun getChannelById(streamId: String): Channel? =
         db.channelDao().getChannelById(streamId)?.toChannel()
 
@@ -118,12 +145,31 @@ class PlaylistRepository @Inject constructor(
     }
 
     suspend fun savePlaybackPosition(streamId: String, profileId: String, position: Long, parentId: String? = null) {
-        db.playbackPositionDao().savePosition(PlaybackPositionEntity(streamId, profileId, position, parentId))
+        // Preserva o estado "assistido": rever um título não limpa a marca.
+        val wasCompleted = db.playbackPositionDao().getPosition(streamId, profileId)?.completed ?: false
+        db.playbackPositionDao().savePosition(PlaybackPositionEntity(streamId, profileId, position, parentId, completed = wasCompleted))
     }
 
     suspend fun deletePlaybackPosition(streamId: String, profileId: String) {
         db.playbackPositionDao().deletePosition(streamId, profileId)
     }
+
+    /** Marca um título (filme, episódio ou série) como assistido até ao fim. */
+    suspend fun markWatched(streamId: String, profileId: String, parentId: String? = null) {
+        val existing = db.playbackPositionDao().getPosition(streamId, profileId)
+        db.playbackPositionDao().savePosition(
+            PlaybackPositionEntity(
+                streamId = streamId,
+                profileId = profileId,
+                position = existing?.position ?: 0L,
+                parentId = parentId ?: existing?.parentId,
+                completed = true
+            )
+        )
+    }
+
+    fun getWatchedStreamIds(profileId: String): kotlinx.coroutines.flow.Flow<List<String>> =
+        db.playbackPositionDao().getWatchedStreamIds(profileId)
 
     suspend fun getPlaybackPosition(streamId: String, profileId: String): Long {
         return db.playbackPositionDao().getPosition(streamId, profileId)?.position ?: 0L
@@ -189,25 +235,61 @@ class PlaylistRepository @Inject constructor(
 
     suspend fun loadEpg(creds: PlaylistCredentials, streamId: String, epgChannelId: String? = null) = withContext(Dispatchers.IO) {
         val programs = XtreamParser.fetchShortEpg(creds, streamId, epgChannelId)
+            .filter { !com.stpplay.android.parser.XmltvEpg.isPlaceholder(it.title) }
         if (programs.isNotEmpty()) {
             val programsWithEpgId = if (epgChannelId != null) {
                 programs.map { it.copy(epgChannelId = epgChannelId) }
             } else programs
             android.util.Log.d("EPG_DEBUG", "Salvando ${programsWithEpgId.size} programas para o canal $streamId")
             db.epgDao().insertPrograms(programsWithEpgId)
+            return@withContext
+        }
+        // O painel não deu guia por este canal: procura no XMLTV completo (código do guia ou nome)
+        val channel = db.channelDao().getChannelById(streamId)
+        val index = com.stpplay.android.parser.XmltvEpg.load(creds)
+        val fromXmltv = index.programsFor(epgChannelId ?: channel?.epgChannelId, channel?.name)
+        if (fromXmltv.isNotEmpty()) {
+            db.epgDao().insertPrograms(fromXmltv.take(48).map {
+                EpgProgramEntity(streamId, epgChannelId ?: channel?.epgChannelId, it.title, it.start, it.end, it.desc.ifBlank { null })
+            })
         }
     }
 
     suspend fun loadAllEpg(creds: PlaylistCredentials) = withContext(Dispatchers.IO) {
         try {
             val epgMap = XtreamParser.fetchSimpleDataTable(creds)
+                .filterValues { !com.stpplay.android.parser.XmltvEpg.isPlaceholder(it.title) }
             if (epgMap.isNotEmpty()) {
                 android.util.Log.d("EPG_DEBUG", "Persistindo ${epgMap.size} programas globais...")
                 db.epgDao().insertPrograms(epgMap.values.toList())
             }
+            loadXmltvForAll(creds)
         } catch (e: Exception) {
             android.util.Log.e("EPG_DEBUG", "Erro carga global: ${e.message}")
         }
+    }
+
+    /**
+     * Guia de todos os canais ao vivo a partir do XMLTV (das últimas 3 h às próximas 36 h),
+     * gravado por canal: o "agora a passar", a grelha e os lembretes passam a funcionar
+     * mesmo em painéis sem get_short_epg.
+     */
+    private suspend fun loadXmltvForAll(creds: PlaylistCredentials) {
+        val index = com.stpplay.android.parser.XmltvEpg.load(creds)
+        if (index.isEmpty) return
+        val now = System.currentTimeMillis()
+        val from = now - 3 * 3_600_000L
+        val to = now + 36 * 3_600_000L
+        val live = db.channelDao().getChannelsByType(ContentType.LIVE).first()
+        val rows = ArrayList<EpgProgramEntity>()
+        live.forEach { ch ->
+            index.programsFor(ch.epgChannelId, ch.name, from).forEach { p ->
+                if (p.start < to) rows.add(EpgProgramEntity(ch.streamId, ch.epgChannelId, p.title, p.start, p.end, p.desc.ifBlank { null }))
+            }
+        }
+        db.epgDao().deleteOldPrograms(now)
+        rows.chunked(1000).forEach { db.epgDao().insertPrograms(it) }
+        android.util.Log.d("EPG_DEBUG", "XMLTV: ${rows.size} programas para ${live.size} canais")
     }
 
     fun getCurrentProgramFlow(streamId: String, epgId: String?): Flow<EpgProgramEntity?> = flow {

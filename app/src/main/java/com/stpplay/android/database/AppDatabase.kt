@@ -6,7 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
-@Database(entities = [ChannelEntity::class, FavoriteEntity::class, PlaybackPositionEntity::class, EpgProgramEntity::class, ProfileEntity::class, ReminderEntity::class, SearchHistoryEntity::class], version = 14, exportSchema = true)
+@Database(entities = [ChannelEntity::class, FavoriteEntity::class, PlaybackPositionEntity::class, EpgProgramEntity::class, ProfileEntity::class, ReminderEntity::class, SearchHistoryEntity::class], version = 15, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun channelDao(): ChannelDao

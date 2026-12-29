@@ -141,7 +141,7 @@ class SubscriptionWorker @AssistedInject constructor(
         val body = "Sua conta STP Play vence em $daysRemaining dia(s) ($expiryDate). Renove agora para não ficar sem sinal!"
 
         val builder = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(R.drawable.logo)
+            .setSmallIcon(R.drawable.ic_stat_stp)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.stpplay.android.R
@@ -81,6 +82,18 @@ private fun sortVodGroupsByPopularity(items: List<Channel>, type: ContentType): 
         .toList()
 }
 
+/** Ordena só NOMES de categorias (barra lateral vinda de SQL), com a mesma regra de [sortVodGroups]. */
+fun orderVodCategoryNames(names: Collection<String>, type: ContentType, serverOrder: List<String> = emptyList()): List<String> {
+    val clean = names.mapNotNull { it.trim().takeIf { g -> g.isNotEmpty() } }.distinct()
+    if (serverOrder.isNotEmpty()) return orderByServer(clean.asSequence(), serverOrder)
+    val priority = if (type == ContentType.MOVIE) listOf("lançamentos", "recém adicionados", "q.cinema", "4k")
+    else listOf("lançamentos", "recém adicionados", "netflix", "globoplay", "hbo")
+    return clean.sortedWith(compareBy<String> { g ->
+        val n = g.lowercase()
+        priority.indexOfFirst { n.contains(it) }.let { if (it == -1) Int.MAX_VALUE else it }
+    }.thenBy { it })
+}
+
 /** Linha "2024 · ★ 7,1" abaixo do pôster. Só mostra o que existe. */
 fun vodMeta(item: Channel): String = listOfNotNull(
     item.year?.take(4)?.takeIf { it.isNotBlank() && it != "0" },
@@ -93,6 +106,9 @@ fun vodMeta(item: Channel): String = listOfNotNull(
  */
 @Composable
 fun VodGridPoster(item: Channel, isFavorite: Boolean, onClick: () -> Unit) {
+    val vm: PlayerViewModel = hiltViewModel()
+    val watchedIds by vm.watchedIds.collectAsState()
+    val isWatched = item.type != ContentType.LIVE && item.streamId != null && item.streamId in watchedIds
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -115,7 +131,7 @@ fun VodGridPoster(item: Channel, isFavorite: Boolean, onClick: () -> Unit) {
                     contentDescription = item.name,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
-                    error = painterResource(R.drawable.logo)
+                    error = painterResource(R.drawable.logo_dark)
                 )
             }
             if (isFavorite) {
@@ -127,9 +143,12 @@ fun VodGridPoster(item: Channel, isFavorite: Boolean, onClick: () -> Unit) {
                     Icon(Icons.Default.Favorite, null, tint = Color(0xFFFF453A), modifier = Modifier.size(14.dp))
                 }
             }
+            if (isWatched) {
+                WatchedBadge(Modifier.align(Alignment.TopStart).padding(6.dp))
+            }
         }
         Column(Modifier.padding(horizontal = 2.dp)) {
-            Text(item.name, style = MaterialTheme.typography.bodySmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(com.stpplay.android.data.DisplayName.name(item.name), style = MaterialTheme.typography.bodySmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val meta = vodMeta(item)
             if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = LiveMuted, maxLines = 1)
         }

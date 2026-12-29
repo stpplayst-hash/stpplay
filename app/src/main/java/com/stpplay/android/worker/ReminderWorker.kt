@@ -50,7 +50,7 @@ class ReminderWorker @AssistedInject constructor(
         )
 
         val builder = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(R.drawable.logo)
+            .setSmallIcon(R.drawable.ic_stat_stp)
             .setContentTitle("STP Play")
             .setContentText("Não perca o resto! Continue a assistir: $title")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

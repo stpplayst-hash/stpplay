@@ -122,6 +122,7 @@ fun SettingsScreen(viewModel: PlayerViewModel, onNavigate: (Screen) -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 TvCategoryItem(label = stringResource(R.string.logout), icon = Icons.AutoMirrored.Filled.Logout, count = null, selected = false, onFocus = {}, onClick = { showLogoutDialog = true })
                 Text(stringResource(R.string.set_version, appVersion), style = MaterialTheme.typography.labelMedium, color = LiveMuted.copy(alpha = 0.6f), modifier = Modifier.padding(start = 14.dp, top = 10.dp))
+                Text(APP_CREDIT, style = MaterialTheme.typography.labelSmall, color = LiveMuted.copy(alpha = 0.6f), modifier = Modifier.padding(start = 14.dp, top = 2.dp))
             }
             // Conteúdo da categoria
             AnimatedContent(
@@ -190,6 +191,13 @@ fun SettingsScreen(viewModel: PlayerViewModel, onNavigate: (Screen) -> Unit) {
                 color = LiveMuted.copy(alpha = 0.6f),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                APP_CREDIT,
+                style = MaterialTheme.typography.labelSmall,
+                color = LiveMuted.copy(alpha = 0.6f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
             )
             Spacer(Modifier.height(120.dp)) // espaço da barra flutuante
         }
@@ -597,6 +605,17 @@ fun SupportSettingsGroup(viewModel: PlayerViewModel, appVersion: String) {
             value = stringResource(R.string.set_version, appVersion),
             onClick = { showAboutDialog = true }
         )
+        SettingsDivider()
+        SettingsItem(
+            title = "Procurar Atualizações",
+            icon = Icons.Default.Update,
+            subtitle = "Verificar se há uma nova versão",
+            showChevron = false,
+            onClick = {
+                viewModel.manualCheckForUpdates()
+                Toast.makeText(context, "Verificando...", Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     if (showAboutDialog) {
@@ -612,6 +631,7 @@ fun SupportSettingsGroup(viewModel: PlayerViewModel, appVersion: String) {
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = Color.White)
                 Text(stringResource(R.string.set_version, appVersion), style = MaterialTheme.typography.bodySmall, color = LiveMuted)
+                Text(APP_CREDIT, style = MaterialTheme.typography.bodySmall, color = LiveMuted)
             }
             Spacer(Modifier.height(20.dp))
             Text(stringResource(R.string.disclaimer_title), style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.padding(bottom = 6.dp))

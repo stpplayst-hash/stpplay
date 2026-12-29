@@ -1,0 +1,6 @@
+- Arranque mais rápido: abre logo com o conteúdo guardado e atualiza em segundo plano.
+- Filmes e Séries abrem muito mais depressa.
+- Destaque fixo no topo em Filmes e Séries: vê o nome, a classificação e o ano enquanto passas os posters.
+- Classificação (estrela) nos posters de filmes e séries.
+- A grelha de posters rola por filas inteiras, sem posters cortados.
+- "Ao vivo" mais fluido: nomes e programa em destaque e pré-visualização melhorada.

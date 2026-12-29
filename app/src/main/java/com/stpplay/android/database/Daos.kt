@@ -4,6 +4,9 @@ import androidx.room.*
 import androidx.paging.PagingSource
 import kotlinx.coroutines.flow.Flow
 
+/** Nome e nº de títulos de uma categoria (projeção da consulta GROUP BY). */
+data class CategoryCount(val name: String, val count: Int)
+
 @Dao
 interface ChannelDao {
     @Query("SELECT * FROM channels")
@@ -11,6 +14,13 @@ interface ChannelDao {
 
     @Query("SELECT COUNT(*) FROM channels")
     fun getChannelsCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM channels WHERE type = :type")
+    fun getCountByType(type: com.stpplay.android.data.ContentType): Flow<Int>
+
+    // Contagem por categoria direto no SQL (evita carregar o catálogo todo para a memória)
+    @Query("SELECT `group` AS name, COUNT(*) AS count FROM channels WHERE type = :type AND `group` IS NOT NULL AND TRIM(`group`) != '' GROUP BY `group`")
+    fun getCategoryCountsByType(type: com.stpplay.android.data.ContentType): Flow<List<CategoryCount>>
 
     @Query("SELECT * FROM channels WHERE streamId IN (:ids)")
     suspend fun getChannelsByStreamIds(ids: List<String>): List<ChannelEntity>
@@ -178,16 +188,20 @@ interface PlaybackPositionDao {
     suspend fun deletePosition(streamId: String, profileId: String)
 
     @Query("""
-        SELECT c.*, p.position as position FROM channels c 
+        SELECT c.*, p.position as position FROM channels c
         INNER JOIN (
-            SELECT streamId, parentId, position, profileId, lastUpdated, MAX(lastUpdated) FROM playback_positions 
+            SELECT streamId, parentId, position, profileId, completed, lastUpdated, MAX(lastUpdated) FROM playback_positions
             WHERE profileId = :profileId OR :profileId IS NULL
             GROUP BY COALESCE(parentId, streamId)
         ) p ON c.streamId = COALESCE(p.parentId, p.streamId)
-        WHERE p.position > 10000
+        WHERE p.position > 10000 AND p.completed = 0
         ORDER BY p.lastUpdated DESC LIMIT 20
     """)
     fun getContinueWatchingWithPosition(profileId: String?): Flow<List<ChannelWithPositionEntity>>
+
+    /** streamIds marcados como assistidos (filmes e séries concluídas) do perfil. */
+    @Query("SELECT streamId FROM playback_positions WHERE completed = 1 AND profileId = :profileId")
+    fun getWatchedStreamIds(profileId: String): Flow<List<String>>
 
     @Query("""
         SELECT c.* FROM channels c 

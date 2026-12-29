@@ -81,52 +81,39 @@ fun TvVodScreen(
     val isCompactHeight = layout.isCompactHeight
     val type = if (screenTitle.contains("Filmes", true) || screenTitle.contains("Movies", true)) ContentType.MOVIE else ContentType.SERIES
 
-    // Mesmo catálogo filtrado do celular: respeita perfil infantil, palavras e categorias bloqueadas
-    val safeItems = rememberSafeVod(viewModel, type)
     val lockedCategories by viewModel.lockedCategories.collectAsState()
     val posterSizeMultiplier by viewModel.posterSize.collectAsState()
-
-    val categoryOrder by viewModel.categoryOrder.collectAsState()
-    // Categorias na mesma ordem do servidor (Filmes e Séries)
-    val serverOrder = categoryOrder[type].orEmpty()
-    val groups = remember(safeItems, type, serverOrder) {
-        buildList {
-            add(LIVE_GROUP_ALL)
-            add(LIVE_GROUP_FAVORITES)
-            addAll(sortVodGroups(safeItems, type, serverOrder))
-        }
-    }
-    val groupCounts = remember(safeItems) { safeItems.groupingBy { it.group?.trim() }.eachCount() }
+    val profileId = viewModel.currentProfile.collectAsState().value?.id
 
     var selectedGroup by remember(type) { mutableStateOf(LIVE_GROUP_ALL) }
     var sort by remember { mutableStateOf(VodSort.ADDED) }
 
-    val gridItems = remember(safeItems, favorites, selectedGroup, sort) {
-        val base = when (selectedGroup) {
-            LIVE_GROUP_ALL -> safeItems
-            LIVE_GROUP_FAVORITES -> safeItems.filter { favorites.contains(it.streamId) }
-            else -> safeItems.filter { it.group?.trim() == selectedGroup }
+    // Categorias e contagens vêm de SQL (leve): não carrega o catálogo todo para a memória.
+    val categories by remember(type) { viewModel.vodCategories(type) }.collectAsState(initial = emptyList())
+    val totalCount by remember(type) { viewModel.vodTotalCount(type) }.collectAsState(initial = 0)
+    val groups = remember(categories) {
+        buildList {
+            add(LIVE_GROUP_ALL)
+            add(LIVE_GROUP_FAVORITES)
+            addAll(categories.map { it.name })
         }
-        sortVod(base, sort)
     }
+    val groupCounts = remember(categories) { categories.associate { it.name to it.count } }
+
+    // Grelha por páginas, direto da base de dados (a proteção é aplicada por página).
+    val gridItems = remember(type, selectedGroup, sort, profileId) {
+        val groupName = if (selectedGroup == LIVE_GROUP_ALL || selectedGroup == LIVE_GROUP_FAVORITES) null else selectedGroup
+        viewModel.vodPaging(type, groupName, selectedGroup == LIVE_GROUP_FAVORITES, sort.key)
+    }.collectAsLazyPagingItems()
 
     var userFocusedItem by remember { mutableStateOf<Channel?>(null) }
     var autoRotationIndex by remember { mutableIntStateOf(0) }
+    // Ao trocar de categoria, recomeça o destaque (não fica preso num título da categoria anterior)
+    LaunchedEffect(selectedGroup) { userFocusedItem = null; autoRotationIndex = 0 }
 
-    // Destaque: em "Tudo" prioriza lançamentos; senão, a própria categoria
-    val bannerPool = remember(safeItems, selectedGroup, favorites) {
-        val pool = when (selectedGroup) {
-            LIVE_GROUP_ALL -> {
-                val releases = safeItems.filter { channel ->
-                    val group = (channel.group ?: "").uppercase()
-                    group.contains("LANÇAMENTO") || group.contains("ESTREIA") || group.contains("NEW")
-                }
-                if (releases.isNotEmpty()) releases else safeItems
-            }
-            LIVE_GROUP_FAVORITES -> safeItems.filter { favorites.contains(it.streamId) }
-            else -> safeItems.filter { it.group?.trim() == selectedGroup }
-        }
-        pool.filter { !it.logo.isNullOrBlank() }.take(15)
+    // Destaque roda pelos primeiros títulos já carregados, quando nada está em foco
+    val bannerPool = remember(gridItems.itemCount, selectedGroup) {
+        gridItems.itemSnapshotList.items.filter { !it.logo.isNullOrBlank() }.take(15)
     }
     val currentBannerPool by rememberUpdatedState(bannerPool)
 
@@ -173,18 +160,8 @@ fun TvVodScreen(
                 Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(if (isCompactHeight) 16.dp else 24.dp)) {
                     // 1. CATEGORIAS
                     Column(modifier = Modifier.weight(0.26f)) {
-                        Text(
-                            text = stringResource(if (type == ContentType.MOVIE) R.string.movies_title else R.string.series_title),
-                            style = if (isCompactHeight) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
-                            color = Color.White
-                        )
-                        Text(
-                            text = stringResource(if (type == ContentType.MOVIE) R.string.vod_movies_count else R.string.vod_series_count, safeItems.size),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LiveMuted,
-                            modifier = Modifier.padding(top = 2.dp, bottom = if (isCompactHeight) 10.dp else 16.dp)
-                        )
-
+                        // Sem o título "Filmes"/"Séries" e o total: o menu de cima já diz onde estamos,
+                        // e a categoria "Tudo" já mostra o total. Dá mais espaço à lista de categorias.
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -193,8 +170,8 @@ fun TvVodScreen(
                             itemsIndexed(groups, key = { _, g -> g }) { index, group ->
                                 val isLocked = lockedCategories.contains(group.trim())
                                 val count = when (group) {
-                                    LIVE_GROUP_ALL -> safeItems.size
-                                    LIVE_GROUP_FAVORITES -> safeItems.count { favorites.contains(it.streamId) }
+                                    LIVE_GROUP_ALL -> totalCount
+                                    LIVE_GROUP_FAVORITES -> favorites.size
                                     else -> groupCounts[group] ?: 0
                                 }
                                 // Trocar de categoria só depois de parar nela um instante (evita recalcular a grade a cada passo)
@@ -223,25 +200,30 @@ fun TvVodScreen(
                         }
                     }
 
-                    // 2. DESTAQUE + ORDENAÇÃO + GRADE
+                    // 2. DESTAQUE (FIXO) + ORDENAÇÃO + GRADE
                     Column(modifier = Modifier.weight(0.74f)) {
-                        Box(modifier = Modifier.height(if (isCompactHeight) 200.dp else 250.dp).fillMaxWidth()) {
+                        // Destaque FIXO no topo: mostra sempre o filme em foco (nome, ano, classificação…)
+                        // e NÃO sobe quando se percorrem os posters. Altura fixa para a grelha não saltar.
+                        Box(
+                            modifier = Modifier
+                                .height(if (isCompactHeight) 128.dp else 168.dp)
+                                .fillMaxWidth()
+                        ) {
                             bannerItem?.let { item ->
                                 FeaturedInfo(
                                     item = item,
                                     isExpanded = true,
-                                    isSmallHeight = isCompactHeight,
+                                    isSmallHeight = true,
                                     onShowDetail = onShowDetail,
-                                    focusRequester = featuredFocusRequester
+                                    focusRequester = featuredFocusRequester,
+                                    showDescription = false
                                 )
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
+                        // Ordenação FIXA
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(bottom = 12.dp),
+                            modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             VodSort.entries.forEachIndexed { index, option ->
@@ -253,47 +235,57 @@ fun TvVodScreen(
                                 )
                             }
                         }
-
-                        if (gridItems.isEmpty()) {
+                        // GRADE só de posters (por páginas, direto da base de dados): rola por baixo do destaque fixo
+                        val refreshing = gridItems.loadState.refresh is androidx.paging.LoadState.Loading
+                        if (gridItems.itemCount == 0 && !refreshing) {
                             Text(stringResource(R.string.no_titles_found), style = MaterialTheme.typography.bodyLarge, color = LiveMuted, modifier = Modifier.padding(top = 16.dp))
-                        }
-
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(if (isCompactHeight) (96 * posterSizeMultiplier).dp else (130 * posterSizeMultiplier).dp),
-                            modifier = Modifier.focusProperties { up = sortRowFocusRequester },
-                            contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(18.dp)
-                        ) {
-                            itemsIndexed(gridItems, key = { _, it -> it.streamId ?: it.url }) { index, item ->
-                                // Pré-carrega as próximas capas para a rolagem ficar fluida
-                                LaunchedEffect(index) {
-                                    for (i in 1..10) {
-                                        gridItems.getOrNull(index + i)?.logo?.let { logo ->
-                                            coil.Coil.imageLoader(context).enqueue(
-                                                coil.request.ImageRequest.Builder(context).data(logo).build()
+                        } else {
+                            // Rola por FILAS inteiras: ao mudar de fila, encosta a fila focada ao topo
+                            // da grelha, para a fila focada aparecer sempre completa (sem posters cortados).
+                            val hSpace = 14f
+                            val posterW = (if (isCompactHeight) 96f else 130f) * posterSizeMultiplier
+                            val gridState = rememberLazyGridState()
+                            var focusedIndex by remember(type, selectedGroup, sort) { mutableIntStateOf(0) }
+                            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                val columns = maxOf(1, ((maxWidth.value + hSpace) / (posterW + hSpace)).toInt())
+                                LaunchedEffect(focusedIndex / columns, columns) {
+                                    val firstOfRow = ((focusedIndex / columns) * columns)
+                                        .coerceIn(0, maxOf(0, gridItems.itemCount - 1))
+                                    gridState.animateScrollToItem(firstOfRow)
+                                }
+                                LazyVerticalGrid(
+                                    state = gridState,
+                                    columns = GridCells.Fixed(columns),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = 24.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(hSpace.dp),
+                                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                                ) {
+                                    items(count = gridItems.itemCount, key = gridItems.itemKey { it.streamId ?: it.url }) { index ->
+                                        val item = gridItems[index]
+                                        if (item != null) {
+                                            NetflixPosterItem(
+                                                channel = item,
+                                                posterSizeMultiplier = posterSizeMultiplier,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                onFocus = {
+                                                    focusedIndex = index
+                                                    userFocusedItem = item
+                                                    viewModel.onItemFocused(item)
+                                                },
+                                                onClick = {
+                                                    val group = item.group?.trim()
+                                                    if (group != null && lockedCategories.contains(group) && selectedGroup != group) {
+                                                        itemAfterPin = item
+                                                        groupToUnlock = group
+                                                    } else {
+                                                        onShowDetail(item)
+                                                    }
+                                                }
                                             )
                                         }
                                     }
                                 }
-                                NetflixPosterItem(
-                                    channel = item,
-                                    posterSizeMultiplier = posterSizeMultiplier,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onFocus = {
-                                        userFocusedItem = item
-                                        viewModel.onItemFocused(item)
-                                    },
-                                    onClick = {
-                                        val group = item.group?.trim()
-                                        if (group != null && lockedCategories.contains(group) && selectedGroup != group) {
-                                            itemAfterPin = item
-                                            groupToUnlock = group
-                                        } else {
-                                            onShowDetail(item)
-                                        }
-                                    }
-                                )
                             }
                         }
                     }

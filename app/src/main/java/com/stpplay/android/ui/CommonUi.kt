@@ -271,7 +271,8 @@ fun FeaturedInfo(
     isExpanded: Boolean,
     isSmallHeight: Boolean,
     onShowDetail: (Channel) -> Unit,
-    focusRequester: FocusRequester
+    focusRequester: FocusRequester,
+    showDescription: Boolean = true
 ) {
     val viewModel: PlayerViewModel = hiltViewModel()
     val fetchedDuration by viewModel.currentDuration.collectAsState()
@@ -304,7 +305,7 @@ fun FeaturedInfo(
             color = Color.White.copy(alpha = 0.78f)
         )
         Text(
-            text = item.name,
+            text = com.stpplay.android.data.DisplayName.name(item.name),
             style = when {
                 !isExpanded -> MaterialTheme.typography.headlineMedium
                 isSmallHeight -> MaterialTheme.typography.headlineSmall
@@ -325,7 +326,7 @@ fun FeaturedInfo(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (!item.description.isNullOrBlank()) {
+        if (!item.description.isNullOrBlank() && showDescription) {
             Text(
                 text = item.description,
                 style = if (isLargeText) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
@@ -478,6 +479,25 @@ fun Top10CategoryRow(
     }
 }
 
+/** Carimbo verde "Assistido" para filmes/séries vistos até ao fim. */
+@Composable
+fun WatchedBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF30D158)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.Default.Check,
+            contentDescription = "Assistido",
+            tint = Color(0xFF06230F),
+            modifier = Modifier.size(15.dp)
+        )
+    }
+}
+
 /**
  * Pôster 2:3 sem borda. Na TV, o foco é o contorno branco afastado + leve ampliação (padrão Google TV).
  */
@@ -529,8 +549,31 @@ fun NetflixPosterItem(
                 modifier = Modifier.fillMaxSize(),
                 // Crop em vez de FillBounds: não deforma capas com proporção diferente
                 contentScale = ContentScale.Crop,
-                error = painterResource(id = R.drawable.logo)
+                error = painterResource(id = R.drawable.logo_dark)
             )
+        }
+
+        // Selo de classificação (IMDb) no canto superior do poster, só quando existe
+        val ratingText = channel.rating?.takeIf { it.isNotBlank() && it != "0" && it != "0.0" }?.replace('.', ',')
+        if (ratingText != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.66f))
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFC107), modifier = Modifier.size(11.dp))
+                Text(ratingText, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
+            }
+        }
+
+        val watchedIds by viewModel.watchedIds.collectAsState()
+        if (channel.type != ContentType.LIVE && channel.streamId != null && channel.streamId in watchedIds) {
+            WatchedBadge(Modifier.align(Alignment.TopStart).padding(6.dp))
         }
 
         if (progress != null && progress > 0.01f) {
@@ -570,7 +613,7 @@ fun NetflixTopBar(onSearchClick: () -> Unit, onProfileClick: () -> Unit) {
         androidx.compose.foundation.Image(
             painter = painterResource(id = R.drawable.logo), 
             contentDescription = null, 
-            modifier = Modifier.size(40.dp).clip(CircleShape).clickable { onProfileClick() }
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(percent = 24)).clickable { onProfileClick() }
         )
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             IconButton(onClick = onSearchClick) { Icon(Icons.Default.Search, null, tint = Color.White) }

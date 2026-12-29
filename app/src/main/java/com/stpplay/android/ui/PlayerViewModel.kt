@@ -17,6 +17,8 @@ import com.stpplay.android.data.AppError
 import com.stpplay.android.database.SearchHistoryEntity
 import com.stpplay.android.repository.PlaylistRepository
 import com.stpplay.android.worker.ReminderReceiver
+import com.stpplay.android.data.UpdateManager
+import com.stpplay.android.data.UpdateInfo
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Intent
@@ -29,6 +31,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.paging.filter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -44,6 +47,7 @@ class PlayerViewModel @Inject constructor(
     private val settingsManager: SettingsManager,
     private val profileManager: ProfileManager,
     private val offline: com.stpplay.android.download.OfflineDownloads,
+    private val updateManager: UpdateManager,
     @param:ApplicationContext private val context: android.content.Context
 ) : ViewModel() {
 
@@ -103,6 +107,45 @@ class PlayerViewModel @Inject constructor(
 
     /** Ordem das categorias do servidor, por tipo (Filmes, Séries, Ao vivo). */
     val categoryOrder: StateFlow<Map<com.stpplay.android.data.ContentType, List<String>>> = repository.categoryOrder()
+
+    /** Grelha de Filmes/Séries por páginas, direto da base de dados (sem carregar o catálogo todo
+     *  para a memória). A proteção (Kids/palavras/bloqueados) é aplicada por página, que é barato. */
+    fun vodPaging(
+        type: com.stpplay.android.data.ContentType,
+        groupName: String?,
+        isFavorites: Boolean,
+        sortBy: String
+    ): kotlinx.coroutines.flow.Flow<PagingData<Channel>> =
+        repository.getVodPaging(
+            type = type,
+            groupName = groupName,
+            isFavorites = isFavorites,
+            profileId = profileManager.currentProfile.value?.id,
+            sortBy = sortBy
+        )
+            .map { data -> data.filter { contentSafety.value.allows(it) } }
+            .cachedIn(viewModelScope)
+
+    /** Categoria com o nº de títulos, para a barra lateral de Filmes/Séries. */
+    data class VodCategory(val name: String, val count: Int)
+
+    /** Categorias (na ordem do servidor) com contagens, vindas de SQL. Esconde as bloqueadas se configurado. */
+    fun vodCategories(type: com.stpplay.android.data.ContentType): kotlinx.coroutines.flow.Flow<List<VodCategory>> =
+        combine(
+            repository.getCategoryCountsByType(type),
+            categoryOrder,
+            contentSafety
+        ) { counts, order, safety ->
+            val serverOrder = order[type].orEmpty()
+            val countMap = counts.associate { it.name.trim() to it.count }
+            orderVodCategoryNames(countMap.keys, type, serverOrder)
+                .filter { !(safety.hideLocked && safety.isLockedCategory(it)) }
+                .map { VodCategory(it, countMap[it] ?: 0) }
+        }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+
+    /** Total de títulos de um tipo (para o contador da categoria "Tudo"). */
+    fun vodTotalCount(type: com.stpplay.android.data.ContentType): kotlinx.coroutines.flow.Flow<Int> =
+        repository.getCountByType(type)
 
     // ---------- Downloads (assistir offline) ----------
 
@@ -175,6 +218,9 @@ class PlayerViewModel @Inject constructor(
 
     private val _isInitializing = MutableStateFlow(authManager.getLoginType() != "NONE")
     val isInitializing: StateFlow<Boolean> = _isInitializing.asStateFlow()
+
+    private val _updateInfo = MutableStateFlow<UpdateInfo?>(null)
+    val updateInfo: StateFlow<UpdateInfo?> = _updateInfo.asStateFlow()
 
     val isSubscriptionValid: StateFlow<Boolean> = _userInfo.map { info ->
         info == null || !isSubscriptionExpired(info)
@@ -408,7 +454,21 @@ class PlayerViewModel @Inject constructor(
         _userInfo.value = authManager.getUserInfo()
         checkSavedCredentials()
         startAutomaticUpdateChecker()
+        checkForUpdates()
         viewModelScope.launch { profileManager.loadSavedProfile() }
+    }
+
+    private fun checkForUpdates() {
+        viewModelScope.launch {
+            try {
+                val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                val currentVersion = pInfo.versionName ?: "1.0"
+                val info = updateManager.checkForUpdates(currentVersion)
+                _updateInfo.value = info
+            } catch (e: Exception) {
+                android.util.Log.e("PlayerViewModel", "Falha ao verificar atualização: ${e.message}")
+            }
+        }
     }
 
     private fun startAutomaticUpdateChecker() {
@@ -533,8 +593,12 @@ class PlayerViewModel @Inject constructor(
             if (needsUpdate) {
                 if (force) android.util.Log.d("PlayerViewModel", "Atualização manual solicitada")
                 else android.util.Log.d("PlayerViewModel", "Atualização automática necessária ($intervalHours h)")
-                
-                _isAutoLoggingIn.value = !force // Só mostra splash se for auto login
+
+                // Arranque rápido: se já há catálogo em cache, mostra-o logo e atualiza em segundo plano,
+                // sem splash. A troca na base de dados é atómica (withTransaction), por isso não pisca.
+                // O splash só aparece no primeiro arranque (sem cache); a atualização manual usa o seu próprio indicador.
+                val hasCache = lastUpdate > 0L
+                _isAutoLoggingIn.value = !force && !hasCache
                 loadXtreamPlaylist(PlaylistCredentials("API", user, pass, savedUrl))
             } else {
                 android.util.Log.d("PlayerViewModel", "Usando cache local (última atualização: ${((currentTime - lastUpdate)/3600000)} h atrás)")
@@ -577,6 +641,36 @@ class PlayerViewModel @Inject constructor(
         val profileId = currentProfile.value?.id ?: return 0L
         if (streamId == null) return 0L
         return repository.getPlaybackPosition(streamId, profileId)
+    }
+
+    /** streamIds marcados como assistidos no perfil atual (carimbo nos cartões). */
+    val watchedIds: StateFlow<Set<String>> = currentProfile
+        .filterNotNull()
+        .flatMapLatest { profile -> repository.getWatchedStreamIds(profile.id) }
+        .map { it.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    /** Marca como assistido o que está a tocar agora (fim do filme ou do episódio). */
+    fun markCurrentWatched() {
+        _selectedChannel.value?.let { markWatched(it) }
+    }
+
+    /** Marca um título como assistido; se for o último episódio da lista, marca a série toda. */
+    fun markWatched(channel: Channel) {
+        val profileId = currentProfile.value?.id ?: return
+        val streamId = channel.streamId ?: return
+        if (channel.type == com.stpplay.android.data.ContentType.LIVE) return
+        viewModelScope.launch {
+            repository.markWatched(streamId, profileId, channel.parentId)
+            if (channel.type == com.stpplay.android.data.ContentType.SERIES) {
+                val episodes = _episodes.value
+                val idx = episodes.indexOfFirst { it.streamId == streamId }
+                val seriesId = channel.parentId
+                if (seriesId != null && idx != -1 && idx == episodes.size - 1) {
+                    repository.markWatched(seriesId, profileId, null)
+                }
+            }
+        }
     }
 
     fun logout() {
@@ -1237,5 +1331,13 @@ class PlayerViewModel @Inject constructor(
                 _isLoading.value = false
             }
         }
+    }
+
+    fun manualCheckForUpdates() {
+        checkForUpdates()
+    }
+
+    fun dismissUpdate() {
+        _updateInfo.value = null
     }
 }

@@ -24,8 +24,8 @@ android {
         applicationId = "com.stpplay.android"
         minSdk = 24
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 6
+        versionName = "1.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -79,6 +79,13 @@ dependencies {
     implementation(libs.androidx.activity.compose)
 
     implementation(platform(libs.androidx.compose.bom))
+    // activity/lifecycle/paging puxam em runtime um Compose mais novo que o do BOM.
+    // Compilar com as mesmas versões evita NoSuchMethodError (ex.: FlowRow nos Perfis).
+    implementation("androidx.compose.runtime:runtime:1.11.0")
+    implementation("androidx.compose.ui:ui:1.11.0")
+    implementation("androidx.compose.foundation:foundation:1.10.0")
+    implementation("androidx.compose.foundation:foundation-layout:1.10.0")
+    implementation("androidx.compose.animation:animation:1.10.0")
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation("androidx.compose.ui:ui-util")

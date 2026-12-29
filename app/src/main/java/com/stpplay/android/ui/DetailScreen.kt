@@ -132,7 +132,7 @@ fun ContentDetailScreen(
         }
     }
 
-    val cleanName = remember(channel.name) { channel.name.replace(Regex("\\(\\d{4}\\)"), "").trim() }
+    val cleanName = remember(channel.name) { com.stpplay.android.data.DisplayName.name(channel.name) }
 
     // Temporadas e "próximo episódio": continua de onde parou, ou começa pelo primeiro
     val seasons = remember(episodesWithProgress) { episodesWithProgress.groupBy { it.channel.group ?: "1" } }
@@ -402,7 +402,7 @@ private fun DetailPoster(logo: String?, modifier: Modifier) {
             .clip(RoundedCornerShape(14.dp))
             .background(LiveSurface)
     ) {
-        AsyncImage(model = logo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop, error = painterResource(R.drawable.logo))
+        AsyncImage(model = logo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop, error = painterResource(R.drawable.logo_dark))
     }
 }
 
@@ -600,7 +600,7 @@ private fun EpisodeThumb(ep: ChannelWithProgress, seriesLogo: String?, modifier:
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            error = painterResource(R.drawable.logo)
+            error = painterResource(R.drawable.logo_dark)
         )
         Box(Modifier.align(Alignment.Center).size(34.dp).clip(CircleShape).background(LiveInk.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
@@ -614,13 +614,8 @@ private fun EpisodeThumb(ep: ChannelWithProgress, seriesLogo: String?, modifier:
 }
 
 /** Tira do nome do episódio o nome da série e o código "S01E02", quando o servidor manda tudo junto. */
-private fun episodeTitle(raw: String, number: Int): String {
-    val cleaned = raw
-        .substringAfterLast(" - ", raw)
-        .replace(Regex("(?i)\\bS\\d{1,2}\\s?E\\d{1,3}\\b"), "")
-        .trim(' ', '-', '.', ':')
-    return cleaned.ifBlank { raw }
-}
+private fun episodeTitle(raw: String, number: Int, series: String? = null): String =
+    com.stpplay.android.data.DisplayName.episodeTitle(raw, series).ifBlank { "Episódio $number" }
 
 /** Programação do canal na tela de detalhes, com lembrete em cada programa futuro. */
 @Composable

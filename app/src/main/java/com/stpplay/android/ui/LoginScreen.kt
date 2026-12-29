@@ -125,7 +125,7 @@ fun SetupScreen(viewModel: PlayerViewModel, isLoading: Boolean, error: AppError?
                     Spacer(Modifier.height(if (layout.isCompactHeight) 16.dp else 28.dp))
                     MacAddressPill(macAddress)
                     Spacer(Modifier.height(12.dp))
-                    DisclaimerSection()
+                    DisclaimerSection(Modifier.offset(x = (-8).dp))
                 }
                 Column(
                     modifier = Modifier
@@ -136,8 +136,8 @@ fun SetupScreen(viewModel: PlayerViewModel, isLoading: Boolean, error: AppError?
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     LoginCard(viewModel, isLoading, error, loginMode, { loginMode = it }, modifier = Modifier.widthIn(max = 460.dp))
-                    Spacer(Modifier.height(20.dp))
-                    ContactSupportSection()
+                    Spacer(Modifier.height(14.dp))
+                    ContactSupportSection(inline = true)
                 }
             }
         } else {
@@ -219,7 +219,7 @@ private fun LoginCard(
             .clip(RoundedCornerShape(24.dp))
             .background(LiveInk.copy(alpha = 0.82f))
             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
-            .padding(28.dp)
+            .padding(horizontal = 28.dp, vertical = 22.dp)
     ) {
         Text(stringResource(R.string.login_title), style = MaterialTheme.typography.titleLarge, color = Color.White)
         Spacer(Modifier.height(4.dp))
@@ -481,17 +481,20 @@ private fun LoginButton(text: String, isLoading: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun DisclaimerSection() {
+fun DisclaimerSection(modifier: Modifier = Modifier) {
     var showDialog by remember { mutableStateOf(false) }
-    Text(
-        text = stringResource(R.string.disclaimer_link),
-        style = MaterialTheme.typography.labelMedium,
-        color = LiveMuted,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable { showDialog = true }
-            .padding(horizontal = 8.dp, vertical = 8.dp)
-    )
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = stringResource(R.string.disclaimer_link),
+            style = MaterialTheme.typography.labelMedium,
+            color = LiveMuted,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { showDialog = true }
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+        )
+        Text("·  $APP_CREDIT", style = MaterialTheme.typography.labelMedium, color = LiveMuted.copy(alpha = 0.7f), maxLines = 1)
+    }
     if (showDialog) {
         Dialog(onDismissRequest = { showDialog = false }) {
             Column(
@@ -514,11 +517,12 @@ fun DisclaimerSection() {
 }
 
 @Composable
-fun ContactSupportSection() {
+fun ContactSupportSection(inline: Boolean = false) {
     val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.no_account_q), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
+    // Na TV mostra só o botão (o texto dele já diz tudo), para caber no ecrã
+    val content: @Composable () -> Unit = {
+        if (!inline) Text(stringResource(R.string.no_account_q), style = MaterialTheme.typography.bodyMedium, color = LiveMuted)
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
@@ -534,12 +538,17 @@ fun ContactSupportSection() {
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(22.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(22.dp).clip(RoundedCornerShape(percent = 24)), contentAlignment = Alignment.Center) {
                 Icon(painterResource(R.drawable.logo), null, tint = Color.Unspecified, modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(10.dp))
-            Text(stringResource(R.string.click_here_to_activate), style = MaterialTheme.typography.labelLarge, color = if (focused) LiveInk else Color.White)
+            Text(stringResource(R.string.click_here_to_activate), style = MaterialTheme.typography.labelLarge, color = if (focused) LiveInk else Color.White, maxLines = 1, softWrap = false)
         }
+    }
+    if (inline) {
+        content()
+    } else {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
     }
 }
 

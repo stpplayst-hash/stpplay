@@ -31,7 +31,7 @@ class ReminderReceiver : BroadcastReceiver() {
         )
 
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.logo)
+            .setSmallIcon(R.drawable.ic_stat_stp)
             .setContentTitle(context.getString(R.string.notification_reminder_title))
             .setContentText(context.getString(R.string.notification_reminder_body, title, channelName))
             .setPriority(NotificationCompat.PRIORITY_HIGH)

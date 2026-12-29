@@ -104,7 +104,10 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-                        color = MaterialTheme.colorScheme.background,
+                        // Transparente: a janela já pinta esta mesma cor (#0D0D0D); pintar outra vez
+                        // é uma camada a mais em cada fotograma, pesada nas boxes de TV
+                        color = androidx.compose.ui.graphics.Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
                     ) {
                         PlayerApp()
                     }

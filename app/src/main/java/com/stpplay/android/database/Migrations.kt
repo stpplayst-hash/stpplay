@@ -56,7 +56,18 @@ val MIGRATION_13_14 = object : Migration(13, 14) {
     }
 }
 
+/**
+ * 14 → 15: coluna `completed` em `playback_positions`. Marca filmes/séries vistos até ao fim
+ * ("Assistido"). Todas as linhas existentes ficam com 0 (não visto).
+ */
+val MIGRATION_14_15 = object : Migration(14, 15) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `playback_positions` ADD COLUMN `completed` INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_12_13,
     MIGRATION_13_14,
+    MIGRATION_14_15,
 )

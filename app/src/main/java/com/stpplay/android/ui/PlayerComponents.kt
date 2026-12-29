@@ -44,35 +44,38 @@ fun GlassySurface(
 
 @Composable
 fun DynamicLogoPlaceholder(name: String, modifier: Modifier = Modifier) {
-    val initials = name.take(2).uppercase()
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 0.8f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alpha"
-    )
-    
-    val gradient = Brush.verticalGradient(
-        colors = listOf(StpSurfaceHigh, Color.Black)
-    )
+    // Iniciais das palavras ("Nosso Segredo" -> "NS") sobre uma cor própria de cada título
+    val clean = remember(name) { com.stpplay.android.data.DisplayName.name(name) }
+    val initials = remember(clean) {
+        val words = clean.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() && it.lowercase() !in setOf("o", "a", "os", "as", "de", "da", "do", "the", "e", "and", "of") }
+        (if (words.size > 1) "${words[0].first()}${words[1].first()}" else words.firstOrNull()?.take(2) ?: "").uppercase()
+    }
+    val hue = remember(clean) { (clean.hashCode().toLong() and 0xffffffffL) % 360 }.toFloat()
     Box(
         modifier = modifier
-            .background(gradient)
-            .graphicsLayer(alpha = alpha)
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(8.dp)),
+            .background(Brush.linearGradient(listOf(Color.hsl(hue, 0.45f, 0.26f), Color.hsl((hue + 40f) % 360f, 0.35f, 0.10f))))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = initials,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Black,
-            textAlign = TextAlign.Center
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(8.dp)) {
+            Text(
+                text = initials,
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1).sp,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = clean,
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 

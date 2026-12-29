@@ -72,7 +72,7 @@ private fun CardArtwork(url: String?, name: String, modifier: Modifier, contentS
             contentDescription = null,
             modifier = modifier,
             contentScale = contentScale,
-            error = androidx.compose.ui.res.painterResource(R.drawable.logo)
+            error = androidx.compose.ui.res.painterResource(R.drawable.logo_dark)
         )
     }
 }
@@ -141,7 +141,7 @@ fun ContinueWatchingCard(item: ChannelWithProgress, onFocus: () -> Unit, onClick
             }
         }
         Text(
-            text = channel.name,
+            text = if (channel.type == com.stpplay.android.data.ContentType.LIVE) channelNameText(channel.name) else androidx.compose.ui.text.AnnotatedString(com.stpplay.android.data.DisplayName.name(channel.name)),
             style = MaterialTheme.typography.titleSmall,
             color = Color.White,
             maxLines = 1,
@@ -207,20 +207,30 @@ fun LiveNowCard(channel: Channel, viewModel: PlayerViewModel, onClick: () -> Uni
                 .clickable { onClick() },
             contentAlignment = Alignment.Center
         ) {
-            CardArtwork(channel.logo, channel.name, Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 22.dp), ContentScale.Fit)
+            // Fundo preenchido com o próprio logótipo (recortado) sob um véu escuro: evita as bordas vazias
+            if (!channel.logo.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(channel.logo).crossfade(true).build(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+                Box(Modifier.fillMaxSize().background(CardSurface.copy(alpha = 0.72f)))
+            }
+            CardArtwork(channel.logo, channel.name, Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp), ContentScale.Fit)
             Row(
                 modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
                     .clip(RoundedCornerShape(6.dp)).background(LiveRed).padding(horizontal = 7.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White))
+                LiveDot(5.dp)
                 Text(stringResource(R.string.live_badge), style = MaterialTheme.typography.labelSmall, fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.9f, color = Color.White)
             }
         }
         val pad = Modifier.padding(horizontal = if (layout.isTv) 5.dp else 0.dp)
         Text(
-            text = program?.title ?: channel.name,
+            text = program?.title ?: com.stpplay.android.data.DisplayName.name(channel.name),
             style = MaterialTheme.typography.titleSmall,
             color = Color.White,
             maxLines = 1,

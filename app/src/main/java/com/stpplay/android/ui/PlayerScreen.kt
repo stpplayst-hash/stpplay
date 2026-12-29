@@ -5,7 +5,9 @@ import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.Settings
+import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -57,6 +59,7 @@ fun PlayerApp() {
     val isInitializing by viewModel.isInitializing.collectAsState()
     val isDataEmpty by viewModel.isDataEmpty.collectAsState()
     val isSubscriptionValid by viewModel.isSubscriptionValid.collectAsState()
+    val updateInfo by viewModel.updateInfo.collectAsState()
     val currentProfile by viewModel.currentProfile.collectAsState()
     val profiles by viewModel.profiles.collectAsState(initial = emptyList())
     val hasParentalPin by viewModel.hasParentalPin.collectAsState()
@@ -100,6 +103,46 @@ fun PlayerApp() {
         )
     }
 
+    if (updateInfo != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissUpdate() },
+            title = { Text("Nova Versão Disponível!", color = Color.White) },
+            text = { 
+                Column {
+                    Text("Uma nova versão (${updateInfo!!.tagName}) do STP PLAY está disponível.", color = Color.White.copy(alpha = 0.7f))
+                    if (!updateInfo!!.releaseNotes.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Novidades:", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(updateInfo!!.releaseNotes!!, color = Color.White.copy(alpha = 0.5f), fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { 
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo!!.downloadUrl))
+                            context.startActivity(intent)
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Não foi possível abrir o link", Toast.LENGTH_SHORT).show()
+                        }
+                        viewModel.dismissUpdate()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                ) {
+                    Text("ATUALIZAR AGORA", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissUpdate() }) {
+                    Text("MAIS TARDE", color = Color.White.copy(alpha = 0.5f))
+                }
+            },
+            containerColor = StpSurface,
+            shape = RoundedCornerShape(24.dp)
+        )
+    }
+
     if (selectedChannel != null) {
         PremiumPlayerScreen(
             channel = selectedChannel!!,
@@ -134,7 +177,8 @@ fun PlayerApp() {
     } else {
         if (isTVLayout) {
             // LAYOUT PARA SMART TV (Menu Lateral Integrado nas Telas)
-            Box(modifier = Modifier.fillMaxSize().background(StpBackground)) {
+            // Sem fundo: a janela já pinta a mesma cor; menos uma camada de ecrã inteiro por fotograma
+            Box(modifier = Modifier.fillMaxSize()) {
                 // Conteúdo Principal com Transição Animada
                 AnimatedContent(
                     targetState = currentScreen,

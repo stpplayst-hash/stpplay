@@ -9,7 +9,8 @@
             <group>
                 <clip-path android:pathData="M36,26 L36,74 L78,50 Z"/>
                 <path android:pathData="M0,41 L100,41 L100,59 L0,59 Z" android:fillColor="#FFD60A"/>
-                <path android:pathData="M58.00,44.00 L59.41,48.06 L63.71,48.15 L60.28,50.74 L61.53,54.85 L58.00,52.40 L54.47,54.85 L55.72,50.74 L52.29,48.15 L56.59,48.06 Z" android:fillColor="#0B0B0D"/>
+                <path android:pathData="M54.5,46 L55.44,48.71 L58.3,48.76 L56.02,50.49 L56.85,53.24 L54.5,51.6 L52.15,53.24 L52.98,50.49 L50.7,48.76 L53.56,48.71 Z" android:fillColor="#0B0B0D"/>
+                <path android:pathData="M64.5,46 L65.44,48.71 L68.3,48.76 L66.02,50.49 L66.85,53.24 L64.5,51.6 L62.15,53.24 L62.98,50.49 L60.7,48.76 L63.56,48.71 Z" android:fillColor="#0B0B0D"/>
             </group>
             <path android:pathData="M32,22 L32,78 L50,50 Z" android:fillColor="#E1261C"/>
         </group>

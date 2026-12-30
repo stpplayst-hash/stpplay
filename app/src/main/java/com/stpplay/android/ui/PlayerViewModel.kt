@@ -48,6 +48,7 @@ class PlayerViewModel @Inject constructor(
     private val profileManager: ProfileManager,
     private val offline: com.stpplay.android.download.OfflineDownloads,
     private val updateManager: UpdateManager,
+    private val trialManager: com.stpplay.android.data.TrialManager,
     @param:ApplicationContext private val context: android.content.Context
 ) : ViewModel() {
 
@@ -543,7 +544,12 @@ class PlayerViewModel @Inject constructor(
     fun checkSavedCredentials(force: Boolean = false) {
         val loginType = authManager.getLoginType()
         if (loginType == "NONE") {
-            _isInitializing.value = false
+            // Primeiro arranque: tenta o teste grátis de 4h automaticamente (uma vez).
+            if (!authManager.isTrialAttempted()) {
+                tryFreeTrialOnFirstRun()
+            } else {
+                _isInitializing.value = false
+            }
             return
         }
         
@@ -680,6 +686,45 @@ class PlayerViewModel @Inject constructor(
             repository.clearPlaylist()
             _userInfo.value = null
             _selectedChannel.value = null
+        }
+    }
+
+    /**
+     * TESTE GRÁTIS 4H — primeiro arranque.
+     * Chama o endpoint do site, que cria uma conta de teste no painel e devolve o login Xtream.
+     * Entra sozinho com esses dados. Se falhar, cai no ecrã de login normal.
+     */
+    private fun tryFreeTrialOnFirstRun() {
+        _isAutoLoggingIn.value = true   // mostra o splash enquanto cria o teste
+        _isInitializing.value = true
+        _error.value = null
+        viewModelScope.launch {
+            when (val result = trialManager.requestTrial()) {
+                is com.stpplay.android.data.TrialManager.Result.Success -> {
+                    // Guarda já as credenciais: se o catálogo falhar agora, o próximo arranque
+                    // volta a tentar sozinho (login normal com estas credenciais).
+                    authManager.setTrialAttempted()
+                    authManager.saveCredentials(result.username, result.password)
+                    authManager.saveXtreamUrl(result.server)
+                    // Carrega o catálogo e entra (guarda userInfo e limpa os estados no fim).
+                    loadXtreamPlaylist(
+                        PlaylistCredentials("API", result.username, result.password, result.server),
+                        save = true
+                    )
+                }
+                com.stpplay.android.data.TrialManager.Result.AlreadyUsed,
+                com.stpplay.android.data.TrialManager.Result.Error -> {
+                    // Resposta definitiva do servidor: não repetir. Mostra o login normal.
+                    authManager.setTrialAttempted()
+                    _isAutoLoggingIn.value = false
+                    _isInitializing.value = false
+                }
+                com.stpplay.android.data.TrialManager.Result.NoNetwork -> {
+                    // Sem internet: não marca como tentado, para repetir no próximo arranque.
+                    _isAutoLoggingIn.value = false
+                    _isInitializing.value = false
+                }
+            }
         }
     }
 

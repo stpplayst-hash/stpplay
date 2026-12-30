@@ -132,6 +132,15 @@ class AuthManager @Inject constructor(
         sharedPrefs.edit { putLong("last_daily_update", time) }
     }
     
+    // TESTE GRÁTIS 4H — marca se já foi tentado neste dispositivo (não repetir a cada arranque)
+    fun isTrialAttempted(): Boolean {
+        return sharedPrefs.getBoolean("trial_attempted", false)
+    }
+
+    fun setTrialAttempted() {
+        sharedPrefs.edit { putBoolean("trial_attempted", true) }
+    }
+
     fun clearAll() {
         sharedPrefs.edit { clear() }
     }

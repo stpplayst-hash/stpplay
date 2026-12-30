@@ -453,7 +453,7 @@ class PlayerViewModel @Inject constructor(
             .launchIn(viewModelScope)
 
         _userInfo.value = authManager.getUserInfo()
-        checkSavedCredentials()
+        checkSavedCredentials(allowTrial = true)
         startAutomaticUpdateChecker()
         checkForUpdates()
         viewModelScope.launch { profileManager.loadSavedProfile() }
@@ -541,11 +541,15 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun checkSavedCredentials(force: Boolean = false) {
+    /**
+     * @param allowTrial só `true` no arranque da app: o verificador horário e o "Atualizar lista"
+     * não podem criar o teste nem entrar sozinhos enquanto o utilizador está no ecrã de login.
+     */
+    fun checkSavedCredentials(force: Boolean = false, allowTrial: Boolean = false) {
         val loginType = authManager.getLoginType()
         if (loginType == "NONE") {
             // Primeiro arranque: tenta o teste grátis de 4h automaticamente (uma vez).
-            if (!authManager.isTrialAttempted()) {
+            if (allowTrial && !authManager.isTrialAttempted()) {
                 tryFreeTrialOnFirstRun()
             } else {
                 _isInitializing.value = false

@@ -28,6 +28,10 @@ android {
         versionName = "1.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // Chave do teste grátis (X-App-Key). Fica em keystore.properties, fora do git.
+        val trialAppKey = keystoreProperties.getProperty("trialAppKey", "")
+        buildConfigField("String", "TRIAL_APP_KEY", "\"$trialAppKey\"")
     }
 
     signingConfigs {
@@ -55,6 +59,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     sourceSets {
         // Esquemas exportados do Room, usados pelo MigrationTestHelper

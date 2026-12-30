@@ -21,3 +21,5 @@ keystore.properties
 Key STP PLAY.txt
 .artifacts/
 .kotlin/
+hs_err_pid*.log
+replay_pid*.log

@@ -3,9 +3,12 @@ package com.stpplay.android.data
 import android.content.Context
 import android.provider.Settings
 import dagger.hilt.android.qualifiers.ApplicationContext
+import com.stpplay.android.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import javax.inject.Inject
@@ -28,8 +31,12 @@ class TrialManager @Inject constructor(
     companion object {
         /** Endpoint no site (Hostinger). */
         private const val ENDPOINT = "https://stp-play.online/api/trial.php"
-        /** Chave partilhada app<->servidor (tem de ser igual à do config.php no servidor). */
-        private const val APP_KEY = ""
+        /**
+         * Chave partilhada app<->servidor (igual à do config.php). Vem de keystore.properties
+         * (`trialAppKey`), fora do git. Vai dentro do APK, por isso não é segredo: o anti-abuso
+         * do servidor (dispositivo + IP) é que protege o endpoint.
+         */
+        private val APP_KEY: String = BuildConfig.TRIAL_APP_KEY
         private const val TAG = "TrialManager"
     }
 
@@ -70,6 +77,11 @@ class TrialManager @Inject constructor(
 
     /** Faz o POST ao endpoint e devolve o resultado. Chamar fora da main thread (usa IO). */
     suspend fun requestTrial(platform: String = "android"): Result = withContext(Dispatchers.IO) {
+        if (APP_KEY.isBlank()) {
+            // Build sem trialAppKey em keystore.properties: não gasta o teste do dispositivo.
+            android.util.Log.w(TAG, "trialAppKey em falta no build; teste grátis desativado")
+            return@withContext Result.NoNetwork
+        }
         var conn: HttpURLConnection? = null
         try {
             val body = JSONObject()
@@ -92,8 +104,12 @@ class TrialManager @Inject constructor(
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
 
-            android.util.Log.d(TAG, "trial code=$code resp=${text.take(300)}")
+            // Só o código HTTP: a resposta traz utilizador e password.
+            android.util.Log.d(TAG, "trial code=$code")
 
+            // Servidor em baixo (5xx): falha temporária, tenta outra vez no próximo arranque
+            // em vez de gastar o teste do dispositivo.
+            if (code >= 500) return@withContext Result.NoNetwork
             if (text.isBlank()) return@withContext Result.Error
             val obj = JSONObject(text)
 
@@ -118,9 +134,16 @@ class TrialManager @Inject constructor(
                 "already_used", "ip_limit" -> Result.AlreadyUsed
                 else -> Result.Error
             }
-        } catch (e: Exception) {
-            android.util.Log.w(TAG, "trial falhou: ${e.message}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            // Sem internet, DNS, timeout, ligação cortada: vale a pena tentar no próximo arranque.
+            android.util.Log.w(TAG, "trial sem rede: ${e.javaClass.simpleName}")
             Result.NoNetwork
+        } catch (e: Exception) {
+            // Resposta inválida (ex.: página HTML em vez de JSON, JSON mal formado): não insistir.
+            android.util.Log.w(TAG, "trial resposta inválida: ${e.javaClass.simpleName}")
+            Result.Error
         } finally {
             conn?.disconnect()
         }
